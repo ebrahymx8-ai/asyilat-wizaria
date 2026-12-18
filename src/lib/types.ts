@@ -1,0 +1,130 @@
+import type { Timestamp } from "firebase/firestore";
+import type { ThemeId } from "./themes";
+
+export type PlayerKey = "p1" | "p2";
+export type PlayerRole = "host" | "guest";
+export type RoomStatus = "waiting" | "active";
+
+export type GameMode =
+  | "menu"
+  | "xo"
+  | "who_is_more"
+  | "would_you_rather"
+  | "truth_dare"
+  | "memory"
+  | "mind_meld";
+
+export interface RoomScores {
+  p1: number;
+  p2: number;
+  matchCount: number;
+}
+
+export interface PlayerDoc {
+  name: string;
+  role: PlayerRole;
+  isReady: boolean;
+  lastAnswer: string | null;
+  joinedAt: Timestamp | null;
+}
+
+/* ---------- Individual Game States ---------- */
+
+export interface XoGameState {
+  board: Array<PlayerKey | null>;
+  winner: PlayerKey | "draw" | null;
+  winningLine: number[] | null;
+  roundNumber: number;
+  starter: PlayerKey;
+}
+
+export interface WhoIsMoreState {
+  order: number[];
+  step: number;
+  answers: {
+    p1: PlayerKey | null;
+    p2: PlayerKey | null;
+  };
+  revealed: boolean;
+  matched: boolean | null;
+}
+
+export interface WouldYouRatherState {
+  order: number[];
+  step: number;
+  answers: {
+    p1: "A" | "B" | null;
+    p2: "A" | "B" | null;
+  };
+  revealed: boolean;
+  matched: boolean | null;
+}
+
+export interface TruthDareState {
+  cardType: "truth" | "dare" | null;
+  cardIndex: number | null;
+  usedTruth: number[];
+  usedDare: number[];
+  skipsRemaining: {
+    p1: number;
+    p2: number;
+  };
+  completedCount: number;
+  lastAction: string | null;
+}
+
+export interface MemoryCardItem {
+  id: number;
+  symbolId: string;
+  matchedBy: PlayerKey | null;
+}
+
+export interface MemoryGameState {
+  cards: MemoryCardItem[];
+  flippedIndices: number[];
+  locked: boolean;
+  pairScores: {
+    p1: number;
+    p2: number;
+  };
+  finished: boolean;
+}
+
+export interface MindMeldState {
+  order: number[];
+  step: number;
+  answers: {
+    p1: string | null;
+    p2: string | null;
+  };
+  revealed: boolean;
+  pointAwarded: boolean;
+}
+
+export type GameStatePayload =
+  | Record<string, never>
+  | XoGameState
+  | WhoIsMoreState
+  | WouldYouRatherState
+  | TruthDareState
+  | MemoryGameState
+  | MindMeldState;
+
+export interface RoomDoc {
+  hostName: string;
+  guestCode: string;
+  status: RoomStatus;
+  mode: GameMode;
+  theme?: ThemeId;
+  currentTurn: PlayerKey;
+  scores: RoomScores;
+  gameState: GameStatePayload;
+  updatedAt: Timestamp | null;
+}
+
+export interface RoomSession {
+  roomCode: string;
+  playerKey: PlayerKey;
+  role: PlayerRole;
+  name: string;
+}

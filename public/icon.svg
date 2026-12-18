@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#191233" />
+      <stop offset="60%" stop-color="#0B0B1A" />
+      <stop offset="100%" stop-color="#06060E" />
+    </radialGradient>
+    <linearGradient id="cyberPinkCyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF007F" />
+      <stop offset="55%" stop-color="#B400FF" />
+      <stop offset="100%" stop-color="#00F0FF" />
+    </linearGradient>
+    <linearGradient id="boltGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF566" />
+      <stop offset="100%" stop-color="#FCEE0A" />
+    </linearGradient>
+    <filter id="glowPink" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="10" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <filter id="glowCyan" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Deep carbon background -->
+  <rect width="512" height="512" rx="108" fill="url(#bgGlow)" />
+
+  <!-- Subtle cyber grid -->
+  <g stroke="#00F0FF" stroke-opacity="0.09" stroke-width="1.5">
+    <line x1="80" y1="0" x2="80" y2="512" />
+    <line x1="168" y1="0" x2="168" y2="512" />
+    <line x1="256" y1="0" x2="256" y2="512" />
+    <line x1="344" y1="0" x2="344" y2="512" />
+    <line x1="432" y1="0" x2="432" y2="512" />
+    <line x1="0" y1="80" x2="512" y2="80" />
+    <line x1="0" y1="168" x2="512" y2="168" />
+    <line x1="0" y1="256" x2="512" y2="256" />
+    <line x1="0" y1="344" x2="512" y2="344" />
+    <line x1="0" y1="432" x2="512" y2="432" />
+  </g>
+
+  <!-- Chamfered Cyber Dossier Frame -->
+  <polygon
+    points="96,52 372,52 452,132 452,444 416,460 60,460 60,88"
+    fill="#0E0E1F"
+    fill-opacity="0.92"
+    stroke="url(#cyberPinkCyan)"
+    stroke-width="7"
+    filter="url(#glowCyan)"
+  />
+
+  <!-- Top file tab accent -->
+  <polygon points="96,52 246,52 224,84 74,84" fill="#FF007F" fill-opacity="0.22" />
+  <line x1="94" y1="96" x2="352" y2="96" stroke="#00F0FF" stroke-opacity="0.35" stroke-width="3" />
+
+  <!-- Corner tech dots -->
+  <circle cx="96" cy="426" r="6" fill="#FF007F" />
+  <circle cx="118" cy="426" r="6" fill="#00F0FF" />
+  <circle cx="140" cy="426" r="6" fill="#FCEE0A" />
+
+  <!-- Geometric Neon Heart -->
+  <path
+    d="M256 396 L132 276 C100 244 100 184 140 152 C176 124 226 138 256 176 C286 138 336 124 372 152 C412 184 412 244 380 276 Z"
+    fill="#FF007F"
+    fill-opacity="0.14"
+    stroke="#FF007F"
+    stroke-width="14"
+    stroke-linejoin="round"
+    filter="url(#glowPink)"
+  />
+
+  <!-- Inner Cyan Circuit Heart Accent -->
+  <path
+    d="M256 364 L158 268 C136 246 136 206 162 184 C184 166 220 174 246 204"
+    fill="none"
+    stroke="#00F0FF"
+    stroke-width="6"
+    stroke-linecap="round"
+    stroke-opacity="0.85"
+  />
+
+  <!-- Cyberpunk Lightning Bolt cutting through the heart -->
+  <polygon
+    points="278,128 202,262 254,262 228,386 322,232 268,232"
+    fill="url(#boltGold)"
+    stroke="#06060E"
+    stroke-width="8"
+    stroke-linejoin="round"
+    filter="url(#glowCyan)"
+  />
+
+  <!-- Official Stamp Accent Bar -->
+  <rect x="274" y="408" width="144" height="24" rx="4" fill="#FCEE0A" />
+  <rect x="284" y="416" width="52" height="8" rx="2" fill="#06060E" />
+  <rect x="346" y="416" width="62" height="8" rx="2" fill="#06060E" />
+</svg>
