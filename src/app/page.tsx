@@ -80,18 +80,10 @@ export default function HomePage() {
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-between px-4 py-5 sm:py-8">
       <div className="space-y-5">
-        {/* Theme Switcher Bar */}
-        <div className="animate-fade-in-up">
-          <ThemeSwitcher
-            value={theme}
-            onChange={(nextTheme) => setTheme(nextTheme, true)}
-          />
-        </div>
-
-        {/* Hero Header & Logo */}
-        <header className="flex flex-col items-center text-center animate-fade-in-up">
-          <CyberLogo />
-          <p className="mt-4 max-w-xs text-sm leading-relaxed text-[var(--th-text-secondary)]">
+        {/* Prominent Hero Logo at the top of the page */}
+        <header className="flex flex-col items-center pt-1 text-center animate-fade-in-up">
+          <CyberLogo variant="hero" />
+          <p className="mt-3 max-w-xs text-xs sm:text-sm leading-relaxed text-[var(--th-text-secondary)]">
             غرفة ثنائية لحظية للمرتبطين —{" "}
             <span className="font-extrabold text-[var(--th-p2-text)]">
               6 ألعاب وتحديات
@@ -99,6 +91,14 @@ export default function HomePage() {
             مباشرة من الجوال بدون تحميل.
           </p>
         </header>
+
+        {/* Theme Switcher Bar */}
+        <div className="animate-fade-in-up">
+          <ThemeSwitcher
+            value={theme}
+            onChange={(nextTheme) => setTheme(nextTheme, true)}
+          />
+        </div>
 
         {/* Firebase Env Notice (only if not configured) */}
         {!isFirebaseConfigured && (

@@ -325,20 +325,7 @@ export default function RoomPage() {
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3.5 px-3.5 py-3 pb-8">
-      {/* Top Bar: Compact Brand + Back Home */}
-      <div className="flex items-center justify-between px-1">
-        <CyberLogo compact />
-        <button
-          type="button"
-          onClick={() => router.push("/")}
-          className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-border-subtle)] bg-[var(--th-surface-muted)] px-3 py-1.5 text-xs font-bold text-[var(--th-text-secondary)] transition hover:border-[var(--th-p1-border)] hover:text-[var(--th-text)]"
-        >
-          <ArrowRight className="h-3.5 w-3.5" />
-          <span>خروج</span>
-        </button>
-      </div>
-
-      {/* Sticky Live HUD Header with Synced Theme Switcher */}
+      {/* Sticky Live HUD Header with Compact Dynamic Logo & Synced Theme Switcher */}
       <RoomHeader
         roomCode={roomCode}
         room={room}
@@ -346,6 +333,7 @@ export default function RoomPage() {
         myKey={session.playerKey}
         themeBusy={themeBusy}
         onChangeTheme={handleChangeTheme}
+        onExit={() => router.push("/")}
       />
 
       {error && (

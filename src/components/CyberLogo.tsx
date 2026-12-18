@@ -1,137 +1,223 @@
 "use client";
 
-import React from "react";
+import React, { useId } from "react";
 
 interface CyberLogoProps {
   compact?: boolean;
+  variant?: "hero" | "compact";
   className?: string;
 }
 
-export function CyberLogo({ compact = false, className = "" }: CyberLogoProps) {
-  return (
-    <div className={`inline-flex items-center gap-3 select-none ${className}`}>
-      <div
-        className={`relative shrink-0 ${
-          compact ? "h-11 w-11" : "h-20 w-20"
-        } flex items-center justify-center`}
-      >
-        {/* Outer Theme Halo */}
-        <div
-          className="absolute inset-0 rounded-2xl blur-md opacity-45"
-          style={{
-            background:
-              "linear-gradient(135deg, var(--th-p1), var(--th-p2))",
-          }}
-          aria-hidden="true"
-        />
-        <svg
-          viewBox="0 0 128 128"
-          className="relative h-full w-full drop-shadow-[0_6px_14px_rgba(0,0,0,0.22)]"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-label="شعار أسئلة وزارية"
-        >
-          <defs>
-            <linearGradient id="logoFrame" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" style={{ stopColor: "var(--th-logo-stroke-1)" }} />
-              <stop offset="55%" style={{ stopColor: "var(--th-logo-stroke-2)" }} />
-              <stop offset="100%" style={{ stopColor: "var(--th-logo-stroke-3)" }} />
-            </linearGradient>
-            <linearGradient id="logoBolt" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" style={{ stopColor: "var(--th-logo-bolt-1)" }} />
-              <stop offset="100%" style={{ stopColor: "var(--th-logo-bolt-2)" }} />
-            </linearGradient>
-          </defs>
+export function CyberLogo({
+  compact = false,
+  variant,
+  className = "",
+}: CyberLogoProps) {
+  const uid = useId().replace(/:/g, "");
+  const isCompact = variant ? variant === "compact" : compact;
+  const frameGradId = `aw-frame-${uid}`;
+  const qGradId = `aw-q-${uid}`;
 
-          {/* Chamfered Official Dossier Shape */}
-          <polygon
-            points="22,8 92,8 118,34 118,112 104,120 12,120 12,20"
-            style={{ fill: "var(--th-logo-fill)" }}
-            fillOpacity="0.97"
-            stroke="url(#logoFrame)"
-            strokeWidth="3.5"
+  if (isCompact) {
+    return (
+      <div className={`inline-flex items-center gap-2 select-none ${className}`}>
+        <div className="relative flex h-9 w-9 shrink-0 items-center justify-center">
+          <div
+            className="absolute inset-0 rounded-xl opacity-35 blur-sm"
+            style={{
+              background:
+                "linear-gradient(135deg, var(--th-logo-p1), var(--th-logo-p2))",
+            }}
+            aria-hidden="true"
           />
-
-          {/* Top Dossier Tab */}
-          <polygon
-            points="22,8 66,8 58,20 14,20"
-            style={{ fill: "var(--th-p1)" }}
-            fillOpacity="0.22"
-          />
-          <line
-            x1="22"
-            y1="26"
-            x2="90"
-            y2="26"
-            style={{ stroke: "var(--th-p2)" }}
-            strokeOpacity="0.45"
-            strokeWidth="1.5"
-          />
-
-          {/* Geometric Heart */}
-          <path
-            d="M64 102 L32 71 C23 62 23 46 34 38 C44 31 57 35 64 45 C71 35 84 31 94 38 C105 46 105 62 96 71 Z"
-            style={{ fill: "var(--th-logo-heart)", stroke: "var(--th-logo-heart)" }}
-            fillOpacity="0.16"
-            strokeWidth="4.5"
-            strokeLinejoin="round"
-          />
-
-          {/* Inner Accent Line */}
-          <path
-            d="M64 92 L40 69 C34 63 34 52 41 47 C47 42 55 44 61 52"
-            style={{ stroke: "var(--th-logo-line)" }}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeOpacity="0.9"
-          />
-
-          {/* Lightning Bolt */}
-          <polygon
-            points="70,32 50,67 64,67 56,99 82,59 68,59"
-            fill="url(#logoBolt)"
-            style={{ stroke: "var(--th-logo-bolt-stroke)" }}
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-
-          {/* Status Micro-Dots */}
-          <circle cx="24" cy="109" r="2.3" style={{ fill: "var(--th-p1)" }} />
-          <circle cx="32" cy="109" r="2.3" style={{ fill: "var(--th-p2)" }} />
-          <circle cx="40" cy="109" r="2.3" style={{ fill: "var(--th-accent)" }} />
-        </svg>
-      </div>
-
-      <div className="flex flex-col text-right">
-        <div className="flex items-center gap-2">
-          <span
-            className={`font-black tracking-tight text-[var(--th-text)] ${
-              compact ? "text-lg leading-tight" : "text-3xl sm:text-4xl leading-none"
-            }`}
-          >
+          <LogoMarkSvg frameGradId={frameGradId} qGradId={qGradId} />
+        </div>
+        <div className="flex flex-col text-right leading-none">
+          <span className="text-sm font-black tracking-tight text-[var(--th-text)]">
             أسئلة{" "}
             <span
               className="bg-clip-text text-transparent"
               style={{
                 backgroundImage:
-                  "linear-gradient(to left, var(--th-p1), var(--th-p2))",
+                  "linear-gradient(to left, var(--th-logo-p1), var(--th-logo-p2))",
               }}
             >
               وزارية
             </span>
           </span>
+          <span className="mt-0.5 text-[9px] font-bold text-[var(--th-text-muted)]">
+            تحدي ثنائي
+          </span>
         </div>
-        {!compact && (
-          <div className="mt-2 flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2 py-0.5 text-[11px] font-bold tracking-wider text-[var(--th-accent-text)]">
-              ملف سري • ثنائي لحظي
-            </span>
-            <span className="text-[11px] font-bold text-[var(--th-p2-text)]">
-              v2.0
-            </span>
-          </div>
-        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`flex flex-col items-center text-center select-none ${className}`}
+    >
+      {/* Prominent Hero Emblem */}
+      <div className="relative flex h-24 w-24 sm:h-28 sm:w-28 items-center justify-center">
+        <div
+          className="absolute -inset-2 rounded-3xl opacity-35 blur-xl"
+          style={{
+            background:
+              "radial-gradient(circle, var(--th-logo-p1) 0%, var(--th-logo-p2) 65%, transparent 100%)",
+          }}
+          aria-hidden="true"
+        />
+        <LogoMarkSvg frameGradId={frameGradId} qGradId={qGradId} />
+      </div>
+
+      {/* Bold Arabic Wordmark */}
+      <h1 className="mt-3.5 text-3xl sm:text-4xl font-black tracking-tight text-[var(--th-text)] leading-none">
+        أسئلة{" "}
+        <span
+          className="bg-clip-text text-transparent"
+          style={{
+            backgroundImage:
+              "linear-gradient(to left, var(--th-logo-p1), var(--th-logo-p2))",
+          }}
+        >
+          وزارية
+        </span>
+      </h1>
+
+      {/* Duo Tagline Pill */}
+      <div className="mt-2.5 inline-flex items-center gap-2 rounded-full border border-[var(--th-border)] bg-[var(--th-surface)] px-3.5 py-1 shadow-xs">
+        <span
+          className="h-2 w-2 rounded-full"
+          style={{ backgroundColor: "var(--th-logo-p1)" }}
+        />
+        <span className="text-[11px] font-extrabold tracking-wide text-[var(--th-text-secondary)]">
+          بطاقات أسئلة وتحديات ثنائية لحظية
+        </span>
+        <span
+          className="h-2 w-2 rounded-full"
+          style={{ backgroundColor: "var(--th-logo-p2)" }}
+        />
       </div>
     </div>
+  );
+}
+
+function LogoMarkSvg({
+  frameGradId,
+  qGradId,
+}: {
+  frameGradId: string;
+  qGradId: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 128 128"
+      className="relative h-full w-full drop-shadow-[0_8px_18px_rgba(0,0,0,0.18)]"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="شعار تطبيق أسئلة وزارية"
+    >
+      <defs>
+        <linearGradient id={frameGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" style={{ stopColor: "var(--th-logo-p1)" }} />
+          <stop offset="100%" style={{ stopColor: "var(--th-logo-p2)" }} />
+        </linearGradient>
+        <linearGradient id={qGradId} x1="100%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" style={{ stopColor: "var(--th-logo-q-1)" }} />
+          <stop offset="100%" style={{ stopColor: "var(--th-logo-q-2)" }} />
+        </linearGradient>
+      </defs>
+
+      {/* Back Partner Card (Duo / Connection Layer — P2) */}
+      <g transform="rotate(11 72 62)">
+        <rect
+          x="36"
+          y="15"
+          width="68"
+          height="90"
+          rx="18"
+          style={{
+            fill: "var(--th-logo-back-fill)",
+            stroke: "var(--th-logo-p2)",
+          }}
+          strokeWidth="4"
+        />
+        {/* Subtle partner card signal lines */}
+        <line
+          x1="78"
+          y1="30"
+          x2="92"
+          y2="30"
+          style={{ stroke: "var(--th-logo-p2)" }}
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeOpacity="0.7"
+        />
+        <circle
+          cx="88"
+          cy="90"
+          r="4"
+          style={{ fill: "var(--th-logo-p2)" }}
+          fillOpacity="0.85"
+        />
+      </g>
+
+      {/* Front Official Question & Challenge Card (P1 + Gradient Frame) */}
+      <g transform="rotate(-6 56 64)">
+        <rect
+          x="20"
+          y="16"
+          width="72"
+          height="96"
+          rx="19"
+          style={{ fill: "var(--th-logo-fill)" }}
+          stroke={`url(#${frameGradId})`}
+          strokeWidth="4.5"
+        />
+
+        {/* Top Official Card Strip */}
+        <line
+          x1="38"
+          y1="27"
+          x2="74"
+          y2="27"
+          style={{ stroke: "var(--th-logo-p1)" }}
+          strokeOpacity="0.3"
+          strokeWidth="3"
+          strokeLinecap="round"
+        />
+
+        {/* Clean Geometric Arabic Question Mark (؟) */}
+        <path
+          d="M 69 49 A 13 13 0 0 0 43 49 C 43 58 56 59 56 67 L 56 69"
+          stroke={`url(#${qGradId})`}
+          strokeWidth="7.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+
+        {/* Heart-Spark Question Dot (Romantic Duo Touch) */}
+        <path
+          d="M 56 97 L 48 89.5 C 44.8 86.4 44.8 81.6 48.3 79.4 C 51 77.7 54.3 78.8 56 81.6 C 57.7 78.8 61 77.7 63.7 79.4 C 67.2 81.6 67.2 86.4 64 89.5 Z"
+          style={{ fill: "var(--th-logo-accent)" }}
+        />
+
+        {/* Corner Duo Connection Dots */}
+        <circle cx="32" cy="102" r="3.2" style={{ fill: "var(--th-logo-p1)" }} />
+        <circle cx="42" cy="102" r="3.2" style={{ fill: "var(--th-logo-p2)" }} />
+      </g>
+
+      {/* Live Connection Spark Arc linking the two cards */}
+      <path
+        d="M 103 27 C 112 34 114 44 110 53"
+        style={{ stroke: "var(--th-logo-p2)" }}
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeOpacity="0.85"
+      />
+      <circle cx="109" cy="21" r="3.5" style={{ fill: "var(--th-logo-accent)" }} />
+    </svg>
   );
 }

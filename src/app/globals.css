@@ -54,14 +54,12 @@
 
   /* Logo palette */
   --th-logo-fill: #0e0e1f;
-  --th-logo-stroke-1: #ff007f;
-  --th-logo-stroke-2: #b400ff;
-  --th-logo-stroke-3: #00f0ff;
-  --th-logo-heart: #ff007f;
-  --th-logo-line: #00f0ff;
-  --th-logo-bolt-1: #fff780;
-  --th-logo-bolt-2: #fcee0a;
-  --th-logo-bolt-stroke: #06060e;
+  --th-logo-back-fill: #171636;
+  --th-logo-p1: #ff007f;
+  --th-logo-p2: #00f0ff;
+  --th-logo-accent: #fcee0a;
+  --th-logo-q-1: #ff007f;
+  --th-logo-q-2: #00f0ff;
 
   /* Shadows & Effects */
   --th-card-shadow: 0 0 24px rgba(0, 240, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -131,14 +129,12 @@
 
   /* Logo palette */
   --th-logo-fill: #ffffff;
-  --th-logo-stroke-1: #db2777;
-  --th-logo-stroke-2: #ec4899;
-  --th-logo-stroke-3: #f472b6;
-  --th-logo-heart: #db2777;
-  --th-logo-line: #f472b6;
-  --th-logo-bolt-1: #fb7185;
-  --th-logo-bolt-2: #be185d;
-  --th-logo-bolt-stroke: #ffffff;
+  --th-logo-back-fill: #fce7f3;
+  --th-logo-p1: #db2777;
+  --th-logo-p2: #f472b6;
+  --th-logo-accent: #be185d;
+  --th-logo-q-1: #db2777;
+  --th-logo-q-2: #9d174d;
 
   /* Shadows & Effects */
   --th-card-shadow: 0 10px 28px rgba(219, 39, 119, 0.09), 0 2px 6px rgba(31, 22, 34, 0.04);
@@ -208,14 +204,12 @@
 
   /* Logo palette */
   --th-logo-fill: #ffffff;
-  --th-logo-stroke-1: #1d4ed8;
-  --th-logo-stroke-2: #2563eb;
-  --th-logo-stroke-3: #0284c7;
-  --th-logo-heart: #1d4ed8;
-  --th-logo-line: #0284c7;
-  --th-logo-bolt-1: #f59e0b;
-  --th-logo-bolt-2: #d97706;
-  --th-logo-bolt-stroke: #ffffff;
+  --th-logo-back-fill: #e0f2fe;
+  --th-logo-p1: #1d4ed8;
+  --th-logo-p2: #0284c7;
+  --th-logo-accent: #f59e0b;
+  --th-logo-q-1: #1d4ed8;
+  --th-logo-q-2: #0284c7;
 
   /* Shadows & Effects */
   --th-card-shadow: 0 10px 28px rgba(29, 78, 216, 0.09), 0 2px 6px rgba(15, 23, 42, 0.04);
