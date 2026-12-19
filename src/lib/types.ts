@@ -226,3 +226,23 @@ export interface VoiceCallDoc {
   answer: VoiceCallSignalSdp | null;
   updatedAt: Timestamp | null;
 }
+
+export interface CallParticipantDoc {
+  peerId: PlayerKey;
+  name: string;
+  callType: CallType;
+  sessionId: string;
+  joinedAt: number;
+  updatedAt: Timestamp | null;
+}
+
+export interface CallPairSignalDoc {
+  pairKey: string;
+  offererId: PlayerKey;
+  answererId: PlayerKey;
+  negotiationId: string;
+  callType: CallType;
+  offer: VoiceCallSignalSdp | null;
+  answer: VoiceCallSignalSdp | null;
+  updatedAt: Timestamp | null;
+}

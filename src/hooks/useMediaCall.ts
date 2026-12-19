@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDocs,
   onSnapshot,
@@ -14,11 +15,23 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { getDbOrThrow, isFirebaseConfigured } from "@/lib/firebase";
-import type { CallType, PlayerRole, VoiceCallDoc } from "@/lib/types";
+import type { SectionId } from "@/lib/sections";
+import type {
+  CallPairSignalDoc,
+  CallParticipantDoc,
+  CallType,
+  PlayerKey,
+  PlayerRole,
+  VoiceCallDoc,
+} from "@/lib/types";
 
 const ROOMS_COLLECTION = "couples_rooms";
 const VOICE_CALL_COLLECTION = "voiceCall";
 const VOICE_CALL_DOC_ID = "current";
+const CALL_PARTICIPANTS_COLLECTION = "callParticipants";
+const CALL_PEERS_COLLECTION = "callPeers";
+const PARTICIPANT_STALE_MS = 90_000;
+const PARTICIPANT_HEARTBEAT_MS = 20_000;
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -41,11 +54,61 @@ export type UiCallState =
 
 export type FacingMode = "user" | "environment";
 
+export interface RemoteCallPeer {
+  peerId: string;
+  name: string;
+  stream: MediaStream | null;
+  connectionState: RTCPeerConnectionState | "connecting";
+}
+
 interface UseMediaCallParams {
   roomCode: string;
+  section: SectionId;
+  myPeerId: PlayerKey;
   myRole: PlayerRole;
   myName: string;
   enabled: boolean;
+}
+
+interface MeshPeerEntry {
+  peerId: string;
+  name: string;
+  remoteSessionId: string;
+  negotiationId: string;
+  pairKey: string;
+  isOfferer: boolean;
+  pc: RTCPeerConnection;
+  rawRemoteStream: MediaStream;
+  publishedStream: MediaStream | null;
+  connectionState: RTCPeerConnectionState | "connecting";
+  remoteDescSet: boolean;
+  answerSent: boolean;
+  pendingIce: RTCIceCandidateInit[];
+  addedCandidateIds: Set<string>;
+  pairDocUnsub: Unsubscribe | null;
+  candUnsub: Unsubscribe | null;
+  closing: boolean;
+}
+
+function buildPairKey(a: string, b: string): {
+  pairKey: string;
+  offererId: string;
+  answererId: string;
+} {
+  const [offererId, answererId] = [a, b].sort();
+  return {
+    pairKey: `${offererId}_${answererId}`,
+    offererId,
+    answererId,
+  };
+}
+
+function isParticipantFresh(participant: CallParticipantDoc): boolean {
+  if (!participant.peerId || !participant.sessionId) return false;
+  if (!participant.updatedAt || typeof participant.updatedAt.toMillis !== "function") {
+    return true;
+  }
+  return Date.now() - participant.updatedAt.toMillis() <= PARTICIPANT_STALE_MS;
 }
 
 function mapMediaErrorToArabic(err: unknown, callType: CallType): string {
@@ -85,10 +148,14 @@ function mapMediaErrorToArabic(err: unknown, callType: CallType): string {
 
 export function useMediaCall({
   roomCode,
+  section,
+  myPeerId,
   myRole,
   myName,
   enabled,
 }: UseMediaCallParams) {
+  const isMeshMode = section !== "couples";
+
   const [callState, setCallState] = useState<UiCallState>("idle");
   const [callType, setCallType] = useState<CallType>("voice");
   const [incomingCallerName, setIncomingCallerName] = useState<string>("");
@@ -100,29 +167,60 @@ export function useMediaCall({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Stateful streams so PiP minimize/expand never loses attached media tracks
+  // Stateful streams so PiP minimize/expand and multi-peer grids never lose tracks
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remotePeers, setRemotePeers] = useState<RemoteCallPeer[]>([]);
 
-  const pcRef = useRef<RTCPeerConnection | null>(null);
+  // Shared refs
   const localStreamRef = useRef<MediaStream | null>(null);
+  const callStateRef = useRef<UiCallState>("idle");
+  const callTypeRef = useRef<CallType>("voice");
+  const isCameraOffRef = useRef(false);
+  const myNameRef = useRef(myName);
+  const myPeerIdRef = useRef(myPeerId);
+  const isMeshModeRef = useRef(isMeshMode);
+
+  // Legacy 2-player (Couples) refs
+  const pcRef = useRef<RTCPeerConnection | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const candidatesUnsubRef = useRef<Unsubscribe | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const addedCandidateIdsRef = useRef<Set<string>>(new Set());
   const activeCallIdRef = useRef<string | null>(null);
   const remoteDescSetRef = useRef(false);
-  const callStateRef = useRef<UiCallState>("idle");
   const latestCallDocRef = useRef<VoiceCallDoc | null>(null);
-  const isCameraOffRef = useRef(false);
+
+  // Group Mesh WebRTC refs (boys, girls, kids)
+  const meshPeersRef = useRef<Map<string, MeshPeerEntry>>(new Map());
+  const meshSessionIdRef = useRef<string | null>(null);
+  const meshInCallRef = useRef(false);
+  const latestMeshParticipantsRef = useRef<CallParticipantDoc[]>([]);
+  const dismissedMeshRosterSigRef = useRef<string | null>(null);
 
   useEffect(() => {
     callStateRef.current = callState;
   }, [callState]);
 
   useEffect(() => {
+    callTypeRef.current = callType;
+  }, [callType]);
+
+  useEffect(() => {
     isCameraOffRef.current = isCameraOff;
   }, [isCameraOff]);
+
+  useEffect(() => {
+    myNameRef.current = myName;
+  }, [myName]);
+
+  useEffect(() => {
+    myPeerIdRef.current = myPeerId;
+  }, [myPeerId]);
+
+  useEffect(() => {
+    isMeshModeRef.current = isMeshMode;
+  }, [isMeshMode]);
 
   const getCallDocRef = useCallback(() => {
     const db = getDbOrThrow();
@@ -134,6 +232,157 @@ export function useMediaCall({
       VOICE_CALL_DOC_ID
     );
   }, [roomCode]);
+
+  const getParticipantDocRef = useCallback(
+    (peerId: string) => {
+      const db = getDbOrThrow();
+      return doc(
+        db,
+        ROOMS_COLLECTION,
+        roomCode,
+        CALL_PARTICIPANTS_COLLECTION,
+        peerId
+      );
+    },
+    [roomCode]
+  );
+
+  const getPairDocRef = useCallback(
+    (pairKey: string) => {
+      const db = getDbOrThrow();
+      return doc(db, ROOMS_COLLECTION, roomCode, CALL_PEERS_COLLECTION, pairKey);
+    },
+    [roomCode]
+  );
+
+  const syncMeshRemotePeersUI = useCallback(() => {
+    const peers: RemoteCallPeer[] = [];
+    let anyConnected = false;
+    let anyConnecting = false;
+
+    meshPeersRef.current.forEach((entry) => {
+      if (entry.closing) return;
+      peers.push({
+        peerId: entry.peerId,
+        name: entry.name,
+        stream: entry.publishedStream,
+        connectionState: entry.connectionState,
+      });
+      if (entry.connectionState === "connected") {
+        anyConnected = true;
+      } else if (
+        entry.connectionState === "connecting" ||
+        entry.connectionState === "new"
+      ) {
+        anyConnecting = true;
+      }
+    });
+
+    peers.sort((a, b) => a.peerId.localeCompare(b.peerId));
+    setRemotePeers(peers);
+    setRemoteStream(peers[0]?.stream ?? null);
+
+    if (meshInCallRef.current) {
+      if (anyConnected) {
+        setCallState("connected");
+      } else if (peers.length > 0 && anyConnecting) {
+        setCallState((prev) => (prev === "connected" ? "connected" : "connecting"));
+      } else {
+        setCallState("calling");
+      }
+    }
+  }, []);
+
+  const clearPairSignalDocs = useCallback(
+    async (pairKey: string, deleteMainDoc: boolean) => {
+      if (!roomCode || !isFirebaseConfigured) return;
+      try {
+        const db = getDbOrThrow();
+        const offererCol = collection(
+          db,
+          ROOMS_COLLECTION,
+          roomCode,
+          CALL_PEERS_COLLECTION,
+          pairKey,
+          "offererCandidates"
+        );
+        const answererCol = collection(
+          db,
+          ROOMS_COLLECTION,
+          roomCode,
+          CALL_PEERS_COLLECTION,
+          pairKey,
+          "answererCandidates"
+        );
+
+        const [offererSnap, answererSnap] = await Promise.all([
+          getDocs(offererCol),
+          getDocs(answererCol),
+        ]);
+
+        const batch = writeBatch(db);
+        let count = 0;
+        offererSnap.forEach((d) => {
+          batch.delete(d.ref);
+          count++;
+        });
+        answererSnap.forEach((d) => {
+          batch.delete(d.ref);
+          count++;
+        });
+        if (deleteMainDoc) {
+          batch.delete(getPairDocRef(pairKey));
+          count++;
+        }
+        if (count > 0) {
+          await batch.commit();
+        }
+      } catch {
+        // Ignore cleanup errors on non-existent docs/subcollections
+      }
+    },
+    [roomCode, getPairDocRef]
+  );
+
+  const closeSingleMeshPeer = useCallback(
+    (peerId: string, syncUi = true) => {
+      const entry = meshPeersRef.current.get(peerId);
+      if (!entry) return;
+      entry.closing = true;
+      meshPeersRef.current.delete(peerId);
+
+      if (entry.pairDocUnsub) {
+        entry.pairDocUnsub();
+        entry.pairDocUnsub = null;
+      }
+      if (entry.candUnsub) {
+        entry.candUnsub();
+        entry.candUnsub = null;
+      }
+
+      try {
+        entry.pc.ontrack = null;
+        entry.pc.onicecandidate = null;
+        entry.pc.onconnectionstatechange = null;
+        entry.pc.close();
+      } catch {
+        // Ignore close errors
+      }
+
+      entry.rawRemoteStream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Ignore
+        }
+      });
+
+      if (syncUi) {
+        syncMeshRemotePeersUI();
+      }
+    },
+    [syncMeshRemotePeersUI]
+  );
 
   const clearCandidatesSubcollections = useCallback(async () => {
     if (!roomCode || !isFirebaseConfigured) return;
@@ -181,6 +430,7 @@ export function useMediaCall({
   }, [roomCode]);
 
   const teardownLocalResources = useCallback(() => {
+    // 1. Legacy 2-player cleanup
     if (candidatesUnsubRef.current) {
       candidatesUnsubRef.current();
       candidatesUnsubRef.current = null;
@@ -198,17 +448,6 @@ export function useMediaCall({
       pcRef.current = null;
     }
 
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => {
-        try {
-          track.stop();
-        } catch {
-          // Ignore
-        }
-      });
-      localStreamRef.current = null;
-    }
-
     if (remoteStreamRef.current) {
       remoteStreamRef.current.getTracks().forEach((track) => {
         try {
@@ -220,8 +459,30 @@ export function useMediaCall({
       remoteStreamRef.current = null;
     }
 
+    // 2. Mesh peers cleanup (close all local peer connections without harming other participants' connections to each other)
+    const activePeerIds = Array.from(meshPeersRef.current.keys());
+    activePeerIds.forEach((peerId) => {
+      closeSingleMeshPeer(peerId, false);
+    });
+    meshPeersRef.current.clear();
+    meshInCallRef.current = false;
+    meshSessionIdRef.current = null;
+
+    // 3. Stop local media tracks
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Ignore
+        }
+      });
+      localStreamRef.current = null;
+    }
+
     setLocalStream(null);
     setRemoteStream(null);
+    setRemotePeers([]);
 
     pendingIceRef.current = [];
     addedCandidateIdsRef.current.clear();
@@ -233,7 +494,7 @@ export function useMediaCall({
     setDurationSec(0);
     setIncomingCallerName("");
     setCallState("idle");
-  }, []);
+  }, [closeSingleMeshPeer]);
 
   const flushPendingIceCandidates = useCallback(async () => {
     const pc = pcRef.current;
@@ -245,6 +506,20 @@ export function useMediaCall({
         await pc.addIceCandidate(new RTCIceCandidate(cand));
       } catch {
         // Ignore malformed/stale candidate
+      }
+    }
+  }, []);
+
+  const flushMeshPendingIce = useCallback(async (entry: MeshPeerEntry) => {
+    if (entry.closing || !entry.remoteDescSet) return;
+    const queued = [...entry.pendingIce];
+    entry.pendingIce = [];
+    for (const cand of queued) {
+      if (entry.closing) break;
+      try {
+        await entry.pc.addIceCandidate(new RTCIceCandidate(cand));
+      } catch {
+        // Ignore stale candidate
       }
     }
   }, []);
@@ -286,16 +561,314 @@ export function useMediaCall({
     []
   );
 
-  const createPeerConnection = useCallback(
+  /* =====================================================================
+     GROUP MESH WEBRTC PEER CONNECTION MANAGER (boys, girls, kids)
+     ===================================================================== */
+  const connectToMeshParticipant = useCallback(
+    async (remote: CallParticipantDoc) => {
+      const localStreamNow = localStreamRef.current;
+      const mySessionId = meshSessionIdRef.current;
+      const selfId = myPeerIdRef.current;
+
+      if (
+        !meshInCallRef.current ||
+        !localStreamNow ||
+        !mySessionId ||
+        !roomCode ||
+        !isFirebaseConfigured ||
+        remote.peerId === selfId
+      ) {
+        return;
+      }
+
+      const { pairKey, offererId, answererId } = buildPairKey(
+        selfId,
+        remote.peerId
+      );
+      const isOfferer = offererId === selfId;
+      const negotiationId = isOfferer
+        ? `${mySessionId}__${remote.sessionId}`
+        : `${remote.sessionId}__${mySessionId}`;
+
+      // Already connected/negotiating with this exact remote session
+      const existing = meshPeersRef.current.get(remote.peerId);
+      if (existing) {
+        if (existing.negotiationId === negotiationId && !existing.closing) {
+          if (existing.name !== remote.name) {
+            existing.name = remote.name;
+            syncMeshRemotePeersUI();
+          }
+          return;
+        }
+        closeSingleMeshPeer(remote.peerId, false);
+      }
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const rawRemoteStream = new MediaStream();
+
+      const entry: MeshPeerEntry = {
+        peerId: remote.peerId,
+        name: remote.name || "لاعب",
+        remoteSessionId: remote.sessionId,
+        negotiationId,
+        pairKey,
+        isOfferer,
+        pc,
+        rawRemoteStream,
+        publishedStream: null,
+        connectionState: "connecting",
+        remoteDescSet: false,
+        answerSent: false,
+        pendingIce: [],
+        addedCandidateIds: new Set<string>(),
+        pairDocUnsub: null,
+        candUnsub: null,
+        closing: false,
+      };
+
+      meshPeersRef.current.set(remote.peerId, entry);
+      syncMeshRemotePeersUI();
+
+      // Add local tracks to this dedicated peer connection
+      localStreamNow.getTracks().forEach((track) => {
+        pc.addTrack(track, localStreamNow);
+      });
+
+      pc.ontrack = (event) => {
+        if (entry.closing) return;
+        const incomingTracks =
+          event.streams && event.streams[0]
+            ? event.streams[0].getTracks()
+            : event.track
+            ? [event.track]
+            : [];
+
+        let changed = false;
+        incomingTracks.forEach((track) => {
+          if (!entry.rawRemoteStream.getTracks().some((t) => t.id === track.id)) {
+            entry.rawRemoteStream.addTrack(track);
+            changed = true;
+          }
+        });
+
+        if (changed || !entry.publishedStream) {
+          entry.publishedStream = new MediaStream(
+            entry.rawRemoteStream.getTracks()
+          );
+          syncMeshRemotePeersUI();
+        }
+      };
+
+      const db = getDbOrThrow();
+      const localCandCollectionName = isOfferer
+        ? "offererCandidates"
+        : "answererCandidates";
+      const remoteCandCollectionName = isOfferer
+        ? "answererCandidates"
+        : "offererCandidates";
+
+      const localCandCol = collection(
+        db,
+        ROOMS_COLLECTION,
+        roomCode,
+        CALL_PEERS_COLLECTION,
+        pairKey,
+        localCandCollectionName
+      );
+      const remoteCandCol = collection(
+        db,
+        ROOMS_COLLECTION,
+        roomCode,
+        CALL_PEERS_COLLECTION,
+        pairKey,
+        remoteCandCollectionName
+      );
+
+      pc.onicecandidate = (event) => {
+        if (entry.closing || !event.candidate) return;
+        void addDoc(localCandCol, {
+          negotiationId,
+          candidate: event.candidate.toJSON(),
+          createdAt: serverTimestamp(),
+        }).catch(() => {
+          // Ignore transient write error
+        });
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (entry.closing) return;
+        entry.connectionState = pc.connectionState;
+        if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+          // Close ONLY this broken peer without dropping other connected peers
+          closeSingleMeshPeer(remote.peerId, true);
+          return;
+        }
+        syncMeshRemotePeersUI();
+      };
+
+      // Subscribe to remote ICE candidates for this pair & negotiationId
+      entry.candUnsub = onSnapshot(remoteCandCol, (snapshot) => {
+        if (entry.closing) return;
+        snapshot.docChanges().forEach((change) => {
+          if (change.type !== "added") return;
+          if (entry.addedCandidateIds.has(change.doc.id)) return;
+          const data = change.doc.data();
+          if (data.negotiationId !== negotiationId || !data.candidate) return;
+
+          entry.addedCandidateIds.add(change.doc.id);
+          const candidateInit = data.candidate as RTCIceCandidateInit;
+
+          if (entry.remoteDescSet) {
+            void entry.pc
+              .addIceCandidate(new RTCIceCandidate(candidateInit))
+              .catch(() => {
+                // Ignore stale ICE
+              });
+          } else {
+            entry.pendingIce.push(candidateInit);
+          }
+        });
+      });
+
+      const pairDocRef = getPairDocRef(pairKey);
+      const pairCallType: CallType =
+        callTypeRef.current === "video" || remote.callType === "video"
+          ? "video"
+          : "voice";
+
+      // Subscribe to pair signaling document (offer/answer)
+      entry.pairDocUnsub = onSnapshot(pairDocRef, async (snapshot) => {
+        if (entry.closing || !snapshot.exists()) return;
+        const data = snapshot.data() as CallPairSignalDoc;
+        if (data.negotiationId !== negotiationId) return;
+
+        if (isOfferer) {
+          // Offerer waits for Answerer's SDP Answer
+          if (data.answer && !entry.remoteDescSet) {
+            try {
+              await entry.pc.setRemoteDescription(
+                new RTCSessionDescription(data.answer)
+              );
+              entry.remoteDescSet = true;
+              await flushMeshPendingIce(entry);
+            } catch {
+              // Ignore negotiation error for this single peer
+            }
+          }
+        } else {
+          // Answerer waits for Offerer's SDP Offer
+          if (data.offer && !entry.answerSent) {
+            entry.answerSent = true;
+            try {
+              await entry.pc.setRemoteDescription(
+                new RTCSessionDescription(data.offer)
+              );
+              entry.remoteDescSet = true;
+              await flushMeshPendingIce(entry);
+
+              if (entry.closing) return;
+              const answer = await entry.pc.createAnswer();
+              await entry.pc.setLocalDescription(answer);
+
+              await updateDoc(pairDocRef, {
+                answer: {
+                  type: answer.type,
+                  sdp: answer.sdp ?? "",
+                },
+                updatedAt: serverTimestamp(),
+              });
+            } catch {
+              entry.answerSent = false;
+            }
+          }
+        }
+      });
+
+      // Deterministic Offerer initiates SDP Offer for this pair
+      if (isOfferer) {
+        try {
+          await clearPairSignalDocs(pairKey, false);
+          if (entry.closing) return;
+
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: pairCallType === "video",
+          });
+          if (entry.closing) return;
+          await pc.setLocalDescription(offer);
+
+          await setDoc(pairDocRef, {
+            pairKey,
+            offererId,
+            answererId,
+            negotiationId,
+            callType: pairCallType,
+            offer: {
+              type: offer.type,
+              sdp: offer.sdp ?? "",
+            },
+            answer: null,
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          closeSingleMeshPeer(remote.peerId, true);
+        }
+      }
+    },
+    [
+      roomCode,
+      closeSingleMeshPeer,
+      syncMeshRemotePeersUI,
+      getPairDocRef,
+      flushMeshPendingIce,
+      clearPairSignalDocs,
+    ]
+  );
+
+  const cleanupMyMeshSignalingDocs = useCallback(
+    async (peerIdsToClean: string[]) => {
+      if (!roomCode || !isFirebaseConfigured) return;
+      const selfId = myPeerIdRef.current;
+      try {
+        await deleteDoc(getParticipantDocRef(selfId));
+      } catch {
+        // Ignore if already deleted
+      }
+
+      await Promise.all(
+        peerIdsToClean
+          .filter((id) => id && id !== selfId)
+          .map((otherId) => {
+            const { pairKey } = buildPairKey(selfId, otherId);
+            return clearPairSignalDocs(pairKey, true);
+          })
+      );
+    },
+    [roomCode, getParticipantDocRef, clearPairSignalDocs]
+  );
+
+  /* =====================================================================
+     LEGACY 2-PLAYER WEBRTC (couples — preserved as direct signaling)
+     ===================================================================== */
+  const createCouplesPeerConnection = useCallback(
     (
       stream: MediaStream,
       candidateCollectionName: "callerCandidates" | "calleeCandidates",
-      callId: string
+      callId: string,
+      partnerDisplayName: string
     ) => {
       const pc = new RTCPeerConnection(RTC_CONFIG);
       const remote = new MediaStream();
       remoteStreamRef.current = remote;
       setRemoteStream(remote);
+      setRemotePeers([
+        {
+          peerId: "partner",
+          name: partnerDisplayName,
+          stream: null,
+          connectionState: "connecting",
+        },
+      ]);
 
       stream.getTracks().forEach((track) => {
         pc.addTrack(track, stream);
@@ -315,8 +888,16 @@ export function useMediaCall({
           }
         });
 
-        // Clone reference to notify React video/audio elements cleanly
-        setRemoteStream(new MediaStream(remote.getTracks()));
+        const freshStream = new MediaStream(remote.getTracks());
+        setRemoteStream(freshStream);
+        setRemotePeers([
+          {
+            peerId: "partner",
+            name: partnerDisplayName,
+            stream: freshStream,
+            connectionState: pc.connectionState,
+          },
+        ]);
       };
 
       const db = getDbOrThrow();
@@ -342,6 +923,9 @@ export function useMediaCall({
       };
 
       pc.onconnectionstatechange = () => {
+        setRemotePeers((prev) =>
+          prev.map((p) => ({ ...p, connectionState: pc.connectionState }))
+        );
         if (pc.connectionState === "connected") {
           setCallState("connected");
         } else if (
@@ -361,7 +945,7 @@ export function useMediaCall({
     [roomCode, teardownLocalResources]
   );
 
-  const subscribeRemoteCandidates = useCallback(
+  const subscribeCouplesRemoteCandidates = useCallback(
     (
       candidateCollectionName: "callerCandidates" | "calleeCandidates",
       callId: string
@@ -404,12 +988,76 @@ export function useMediaCall({
     [roomCode]
   );
 
-  /* ---------- Start Call (Voice or Video) ---------- */
+  /* =====================================================================
+     JOIN / START CALL (Handles both Couples 1:1 & Group Mesh)
+     ===================================================================== */
+  const joinMeshCall = useCallback(
+    async (requestedType: CallType) => {
+      setError(null);
+      setBusy(true);
+      setCallType(requestedType);
+      callTypeRef.current = requestedType;
+      setFacingMode("user");
+      dismissedMeshRosterSigRef.current = null;
+
+      try {
+        const stream = await requestMediaStream(requestedType, "user");
+        localStreamRef.current = stream;
+        setLocalStream(stream);
+
+        const sessionId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        meshSessionIdRef.current = sessionId;
+        meshInCallRef.current = true;
+
+        const selfId = myPeerIdRef.current;
+        await setDoc(getParticipantDocRef(selfId), {
+          peerId: selfId,
+          name: myNameRef.current || "لاعب",
+          callType: requestedType,
+          sessionId,
+          joinedAt: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+
+        const others = latestMeshParticipantsRef.current.filter(
+          (p) => p.peerId !== selfId && isParticipantFresh(p)
+        );
+        setCallState(others.length > 0 ? "connecting" : "calling");
+
+        await Promise.all(others.map((p) => connectToMeshParticipant(p)));
+      } catch (err) {
+        teardownLocalResources();
+        setError(mapMediaErrorToArabic(err, requestedType));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [
+      requestMediaStream,
+      getParticipantDocRef,
+      connectToMeshParticipant,
+      teardownLocalResources,
+    ]
+  );
+
   const startCall = useCallback(
     async (requestedType: CallType) => {
-      if (!roomCode || !enabled || busy || callStateRef.current !== "idle") {
+      if (!roomCode || !enabled || busy) return;
+
+      // In group Mesh mode, starting a call when idle or incoming joins the group call
+      if (isMeshModeRef.current) {
+        if (
+          callStateRef.current !== "idle" &&
+          callStateRef.current !== "incoming"
+        ) {
+          return;
+        }
+        await joinMeshCall(requestedType);
         return;
       }
+
+      // Couples 1:1 direct signaling path
+      if (callStateRef.current !== "idle") return;
       setError(null);
       setBusy(true);
       setCallType(requestedType);
@@ -428,8 +1076,13 @@ export function useMediaCall({
         pendingIceRef.current = [];
         addedCandidateIdsRef.current.clear();
 
-        const pc = createPeerConnection(stream, "callerCandidates", callId);
-        subscribeRemoteCandidates("calleeCandidates", callId);
+        const pc = createCouplesPeerConnection(
+          stream,
+          "callerCandidates",
+          callId,
+          myRole === "host" ? "الضيف" : "المضيف"
+        );
+        subscribeCouplesRemoteCandidates("calleeCandidates", callId);
 
         const offer = await pc.createOffer({
           offerToReceiveAudio: true,
@@ -464,30 +1117,38 @@ export function useMediaCall({
       roomCode,
       enabled,
       busy,
+      joinMeshCall,
       myRole,
       myName,
       requestMediaStream,
       clearCandidatesSubcollections,
-      createPeerConnection,
-      subscribeRemoteCandidates,
+      createCouplesPeerConnection,
+      subscribeCouplesRemoteCandidates,
       getCallDocRef,
       teardownLocalResources,
     ]
   );
 
-  /* ---------- Accept Incoming Call (Matches Incoming CallType) ---------- */
+  /* ---------- Accept Incoming Call ---------- */
   const acceptCall = useCallback(async () => {
-    const callDoc = latestCallDocRef.current;
-    if (
-      !roomCode ||
-      !enabled ||
-      busy ||
-      !callDoc ||
-      !callDoc.offer ||
-      !callDoc.callId
-    ) {
+    if (!roomCode || !enabled || busy) return;
+
+    if (isMeshModeRef.current) {
+      const activeOthers = latestMeshParticipantsRef.current.filter(
+        (p) => p.peerId !== myPeerIdRef.current && isParticipantFresh(p)
+      );
+      const groupCallType: CallType = activeOthers.some(
+        (p) => p.callType === "video"
+      )
+        ? "video"
+        : "voice";
+      await joinMeshCall(groupCallType);
       return;
     }
+
+    // Couples 1:1 accept
+    const callDoc = latestCallDocRef.current;
+    if (!callDoc || !callDoc.offer || !callDoc.callId) return;
 
     const incomingType: CallType =
       callDoc.callType === "video" ? "video" : "voice";
@@ -509,8 +1170,13 @@ export function useMediaCall({
       pendingIceRef.current = [];
       addedCandidateIdsRef.current.clear();
 
-      const pc = createPeerConnection(stream, "calleeCandidates", callId);
-      subscribeRemoteCandidates("callerCandidates", callId);
+      const pc = createCouplesPeerConnection(
+        stream,
+        "calleeCandidates",
+        callId,
+        callDoc.callerName || (callDoc.callerRole === "host" ? "المضيف" : "الضيف")
+      );
+      subscribeCouplesRemoteCandidates("callerCandidates", callId);
 
       await pc.setRemoteDescription(new RTCSessionDescription(callDoc.offer));
       remoteDescSetRef.current = true;
@@ -540,9 +1206,10 @@ export function useMediaCall({
     roomCode,
     enabled,
     busy,
+    joinMeshCall,
     requestMediaStream,
-    createPeerConnection,
-    subscribeRemoteCandidates,
+    createCouplesPeerConnection,
+    subscribeCouplesRemoteCandidates,
     flushPendingIceCandidates,
     getCallDocRef,
     teardownLocalResources,
@@ -552,6 +1219,21 @@ export function useMediaCall({
   const rejectCall = useCallback(async () => {
     if (!roomCode || !isFirebaseConfigured) return;
     setError(null);
+
+    if (isMeshModeRef.current) {
+      // Dismiss locally without ending the active group call for other participants
+      const sig = latestMeshParticipantsRef.current
+        .filter((p) => p.peerId !== myPeerIdRef.current && isParticipantFresh(p))
+        .map((p) => p.sessionId)
+        .sort()
+        .join("|");
+      dismissedMeshRosterSigRef.current = sig || "dismissed";
+      setIncomingCallerName("");
+      setCallState("idle");
+      return;
+    }
+
+    // Couples 1:1 reject ends the call
     teardownLocalResources();
     try {
       const callDocRef = getCallDocRef();
@@ -579,6 +1261,28 @@ export function useMediaCall({
   /* ---------- Hang Up Active/Ringing Call ---------- */
   const hangUp = useCallback(async () => {
     setError(null);
+
+    if (isMeshModeRef.current) {
+      const peersToClean = Array.from(
+        new Set([
+          ...Array.from(meshPeersRef.current.keys()),
+          ...latestMeshParticipantsRef.current.map((p) => p.peerId),
+        ])
+      );
+      // Remember current active roster so hanging up doesn't immediately re-ring us
+      const remainingSig = latestMeshParticipantsRef.current
+        .filter((p) => p.peerId !== myPeerIdRef.current && isParticipantFresh(p))
+        .map((p) => p.sessionId)
+        .sort()
+        .join("|");
+      dismissedMeshRosterSigRef.current = remainingSig || null;
+
+      teardownLocalResources();
+      await cleanupMyMeshSignalingDocs(peersToClean);
+      return;
+    }
+
+    // Couples 1:1 hang up
     teardownLocalResources();
     if (!roomCode || !isFirebaseConfigured) return;
     try {
@@ -600,6 +1304,7 @@ export function useMediaCall({
   }, [
     roomCode,
     teardownLocalResources,
+    cleanupMyMeshSignalingDocs,
     getCallDocRef,
     clearCandidatesSubcollections,
   ]);
@@ -630,7 +1335,7 @@ export function useMediaCall({
     });
   }, []);
 
-  /* ---------- Switch Camera (Front / Rear on Mobile) ---------- */
+  /* ---------- Switch Camera (Front / Rear on Mobile — works across ALL Mesh peers) ---------- */
   const switchCamera = useCallback(async () => {
     if (
       callType !== "video" ||
@@ -650,7 +1355,6 @@ export function useMediaCall({
     try {
       const oldStream = localStreamRef.current;
       const oldVideoTracks = oldStream.getVideoTracks();
-      // Stop existing video track first (required on mobile browsers with single camera lock)
       oldVideoTracks.forEach((t) => t.stop());
 
       let newVideoStream: MediaStream;
@@ -679,20 +1383,33 @@ export function useMediaCall({
 
       newVideoTrack.enabled = !isCameraOffRef.current;
 
-      // Replace video track inside local stream
       oldVideoTracks.forEach((t) => oldStream.removeTrack(t));
       oldStream.addTrack(newVideoTrack);
       setLocalStream(new MediaStream(oldStream.getTracks()));
 
-      // Seamlessly replace video track on live WebRTC peer connection
-      const pc = pcRef.current;
-      if (pc) {
-        const videoSender = pc
+      // Replace track on couples 1:1 PC if present
+      if (pcRef.current) {
+        const videoSender = pcRef.current
           .getSenders()
           .find((sender) => sender.track?.kind === "video");
         if (videoSender) {
           await videoSender.replaceTrack(newVideoTrack);
         }
+      }
+
+      // Replace track across ALL live Mesh WebRTC peer connections
+      const replacePromises: Promise<void>[] = [];
+      meshPeersRef.current.forEach((entry) => {
+        if (entry.closing) return;
+        const videoSender = entry.pc
+          .getSenders()
+          .find((sender) => sender.track?.kind === "video");
+        if (videoSender) {
+          replacePromises.push(videoSender.replaceTrack(newVideoTrack));
+        }
+      });
+      if (replacePromises.length > 0) {
+        await Promise.allSettled(replacePromises);
       }
 
       setFacingMode(nextMode);
@@ -703,9 +1420,121 @@ export function useMediaCall({
     }
   }, [callType, facingMode, switchingCamera]);
 
-  /* ---------- Listen to Firestore Signaling Document ---------- */
+  /* =====================================================================
+     FIRESTORE SIGNALING LISTENERS (Section-aware: Couples vs Group Mesh)
+     ===================================================================== */
+
+  // 1. Group Mesh Listener (`boys`, `girls`, `kids`)
   useEffect(() => {
-    if (!roomCode || !enabled || !isFirebaseConfigured) return;
+    if (!roomCode || !enabled || !isFirebaseConfigured || !isMeshMode) return;
+
+    const db = getDbOrThrow();
+    const participantsCol = collection(
+      db,
+      ROOMS_COLLECTION,
+      roomCode,
+      CALL_PARTICIPANTS_COLLECTION
+    );
+
+    const unsub = onSnapshot(participantsCol, (snapshot) => {
+      const freshParticipants: CallParticipantDoc[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as CallParticipantDoc;
+        if (isParticipantFresh(data)) {
+          freshParticipants.push({
+            ...data,
+            peerId: data.peerId || docSnap.id,
+          });
+        }
+      });
+
+      latestMeshParticipantsRef.current = freshParticipants;
+      const selfId = myPeerIdRef.current;
+      const others = freshParticipants.filter((p) => p.peerId !== selfId);
+
+      // If no one else is in the call, clear any dismissed-banner memory
+      if (others.length === 0) {
+        dismissedMeshRosterSigRef.current = null;
+      }
+
+      if (meshInCallRef.current) {
+        // Close ONLY peers that left the call roster
+        const otherIds = new Set(others.map((p) => p.peerId));
+        Array.from(meshPeersRef.current.keys()).forEach((existingPeerId) => {
+          if (!otherIds.has(existingPeerId)) {
+            closeSingleMeshPeer(existingPeerId, false);
+          }
+        });
+
+        // Connect to any newly joined peers (existing peers stay untouched)
+        others.forEach((remote) => {
+          void connectToMeshParticipant(remote);
+        });
+
+        syncMeshRemotePeersUI();
+      } else {
+        // Not currently in call: show incoming call banner if active group call exists
+        const rosterSig = others
+          .map((p) => p.sessionId)
+          .sort()
+          .join("|");
+
+        if (others.length > 0) {
+          if (dismissedMeshRosterSigRef.current !== rosterSig) {
+            const hasVideo = others.some((p) => p.callType === "video");
+            setCallType(hasVideo ? "video" : "voice");
+            const firstName = others[0]?.name || "لاعب";
+            const label =
+              others.length === 1
+                ? firstName
+                : `${firstName} و ${others.length - 1} آخرين`;
+            setIncomingCallerName(label);
+            setCallState("incoming");
+          }
+        } else if (callStateRef.current === "incoming") {
+          setIncomingCallerName("");
+          setCallState("idle");
+        }
+      }
+    });
+
+    return () => unsub();
+  }, [
+    roomCode,
+    enabled,
+    isMeshMode,
+    closeSingleMeshPeer,
+    connectToMeshParticipant,
+    syncMeshRemotePeersUI,
+  ]);
+
+  // Mesh participant heartbeat while in a group call
+  useEffect(() => {
+    if (!roomCode || !enabled || !isFirebaseConfigured || !isMeshMode) return;
+    if (
+      callState !== "calling" &&
+      callState !== "connecting" &&
+      callState !== "connected"
+    ) {
+      return;
+    }
+
+    const pulse = () => {
+      if (!meshInCallRef.current || !meshSessionIdRef.current) return;
+      void updateDoc(getParticipantDocRef(myPeerIdRef.current), {
+        updatedAt: serverTimestamp(),
+      }).catch(() => {
+        // Ignore transient failure
+      });
+    };
+
+    const id = window.setInterval(pulse, PARTICIPANT_HEARTBEAT_MS);
+    return () => window.clearInterval(id);
+  }, [roomCode, enabled, isMeshMode, callState, getParticipantDocRef]);
+
+  // 2. Legacy 2-Player Listener (`couples` — unchanged direct signaling)
+  useEffect(() => {
+    if (!roomCode || !enabled || !isFirebaseConfigured || isMeshMode) return;
 
     const callDocRef = getCallDocRef();
     const unsub = onSnapshot(callDocRef, async (snapshot) => {
@@ -773,11 +1602,30 @@ export function useMediaCall({
   }, [
     roomCode,
     enabled,
+    isMeshMode,
     myRole,
     getCallDocRef,
     flushPendingIceCandidates,
     teardownLocalResources,
   ]);
+
+  /* ---------- Reset call cleanly if section switches between Couples & Group ---------- */
+  const prevMeshModeRef = useRef<boolean>(isMeshMode);
+  useEffect(() => {
+    if (prevMeshModeRef.current !== isMeshMode) {
+      const wasMesh = prevMeshModeRef.current;
+      prevMeshModeRef.current = isMeshMode;
+      if (callStateRef.current !== "idle") {
+        if (wasMesh) {
+          const peerIds = Array.from(meshPeersRef.current.keys());
+          teardownLocalResources();
+          void cleanupMyMeshSignalingDocs(peerIds);
+        } else {
+          teardownLocalResources();
+        }
+      }
+    }
+  }, [isMeshMode, teardownLocalResources, cleanupMyMeshSignalingDocs]);
 
   /* ---------- Call Duration Counter ---------- */
   useEffect(() => {
@@ -795,6 +1643,21 @@ export function useMediaCall({
   useEffect(() => {
     const cleanupOnLeave = () => {
       const wasActive = callStateRef.current !== "idle";
+      if (isMeshModeRef.current) {
+        const wasInMesh = meshInCallRef.current;
+        const peerIds = Array.from(
+          new Set([
+            ...Array.from(meshPeersRef.current.keys()),
+            ...latestMeshParticipantsRef.current.map((p) => p.peerId),
+          ])
+        );
+        teardownLocalResources();
+        if (wasInMesh && roomCode && isFirebaseConfigured) {
+          void cleanupMyMeshSignalingDocs(peerIds);
+        }
+        return;
+      }
+
       teardownLocalResources();
       if (wasActive && roomCode && isFirebaseConfigured) {
         void setDoc(getCallDocRef(), {
@@ -822,6 +1685,7 @@ export function useMediaCall({
   }, [
     roomCode,
     teardownLocalResources,
+    cleanupMyMeshSignalingDocs,
     getCallDocRef,
     clearCandidatesSubcollections,
   ]);
@@ -829,6 +1693,7 @@ export function useMediaCall({
   return {
     callState,
     callType,
+    isGroupCall: isMeshMode,
     incomingCallerName,
     isMuted,
     isCameraOff,
@@ -839,6 +1704,7 @@ export function useMediaCall({
     busy,
     localStream,
     remoteStream,
+    remotePeers,
     startCall,
     acceptCall,
     rejectCall,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   GripHorizontal,
@@ -13,18 +13,26 @@ import {
   PhoneIncoming,
   PhoneOff,
   SwitchCamera,
+  User,
+  Users,
   Video,
   VideoOff,
   X,
 } from "lucide-react";
-import type { FacingMode, UiCallState } from "@/hooks/useMediaCall";
+import type {
+  FacingMode,
+  RemoteCallPeer,
+  UiCallState,
+} from "@/hooks/useMediaCall";
 import type { CallType } from "@/lib/types";
 
 interface VideoCallOverlayProps {
   callState: UiCallState;
   callType: CallType;
+  isGroupCall?: boolean;
   incomingCallerName: string;
   partnerName: string;
+  myName?: string;
   isMuted: boolean;
   isCameraOff: boolean;
   facingMode: FacingMode;
@@ -34,6 +42,7 @@ interface VideoCallOverlayProps {
   busy: boolean;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
+  remotePeers?: RemoteCallPeer[];
   onAccept: () => void;
   onReject: () => void;
   onHangUp: () => void;
@@ -132,11 +141,101 @@ function savePosition(pos: CardPosition): void {
   }
 }
 
+/** Dedicated hidden <audio> element per remote peer so 3+ participants all play audio independently */
+function PeerAudioPlayer({ stream }: { stream: MediaStream | null }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (stream) {
+      el.srcObject = stream;
+      void el.play().catch(() => {});
+    } else {
+      el.srcObject = null;
+    }
+  }, [stream]);
+
+  return <audio ref={audioRef} autoPlay playsInline className="hidden" />;
+}
+
+/** Dedicated <video> tile per remote peer (plays both video and audio cleanly) */
+function PeerVideoTile({
+  peer,
+  muted = false,
+  compact = false,
+}: {
+  peer: RemoteCallPeer;
+  muted?: boolean;
+  compact?: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const hasVideoTrack = Boolean(
+    peer.stream && peer.stream.getVideoTracks().length > 0
+  );
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (peer.stream) {
+      el.srcObject = peer.stream;
+      void el.play().catch(() => {});
+    } else {
+      el.srcObject = null;
+    }
+  }, [peer.stream]);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden rounded-xl bg-black/90">
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={muted}
+        className={`pointer-events-none h-full w-full object-cover ${
+          hasVideoTrack ? "opacity-100" : "opacity-0"
+        }`}
+      />
+
+      {!hasVideoTrack && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-gradient-to-b from-black/55 to-black/90 px-2 text-center">
+          {peer.connectionState === "connected" ? (
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white">
+              <User className="h-4 w-4" />
+            </div>
+          ) : (
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--th-p2)]" />
+          )}
+          <span className="max-w-full truncate text-[10px] font-black text-white">
+            {peer.name}
+          </span>
+        </div>
+      )}
+
+      {/* Participant Name + Live Dot Pill */}
+      {!compact && (
+        <div className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex max-w-[90%] items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-black text-white backdrop-blur-xs">
+          <span
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+              peer.connectionState === "connected"
+                ? "bg-emerald-400"
+                : "bg-amber-400 animate-pulse"
+            }`}
+          />
+          <span className="truncate">{peer.name}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function VideoCallOverlay({
   callState,
   callType,
+  isGroupCall = false,
   incomingCallerName,
   partnerName,
+  myName = "أنت",
   isMuted,
   isCameraOff,
   facingMode,
@@ -146,6 +245,7 @@ export function VideoCallOverlay({
   busy,
   localStream,
   remoteStream,
+  remotePeers,
   onAccept,
   onReject,
   onHangUp,
@@ -158,8 +258,6 @@ export function VideoCallOverlay({
   const [position, setPosition] = useState<CardPosition | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
-  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const positionInitializedRef = useRef(false);
@@ -172,12 +270,36 @@ export function VideoCallOverlay({
     height: number;
   } | null>(null);
 
+  // Normalize remote peers list so both Couples (single stream) & Group Mesh (N peers) work seamlessly
+  const effectivePeers: RemoteCallPeer[] = useMemo(() => {
+    if (remotePeers && remotePeers.length > 0) {
+      return remotePeers;
+    }
+    if (!isGroupCall && remoteStream) {
+      return [
+        {
+          peerId: "partner",
+          name: partnerName,
+          stream: remoteStream,
+          connectionState: callState === "connected" ? "connected" : "connecting",
+        },
+      ];
+    }
+    return [];
+  }, [remotePeers, isGroupCall, remoteStream, partnerName, callState]);
+
   const isActiveCall =
     callState === "calling" ||
     callState === "connecting" ||
     callState === "connected";
   const isVideoActive = isActiveCall && callType === "video";
   const isVoiceActive = isActiveCall && callType === "voice";
+  const isMultiPeerGrid = effectivePeers.length >= 2;
+  const totalInCall = 1 + effectivePeers.length;
+
+  // Use dedicated hidden <audio> players for ALL remote peers when in Voice mode OR when Video is minimized
+  // (When Video is expanded, each <PeerVideoTile /> plays its peer's unmuted audio+video directly without echo)
+  const useDedicatedAudioPlayers = isVoiceActive || (isVideoActive && minimized);
 
   // Reset minimized & init flag when call ends
   useEffect(() => {
@@ -192,8 +314,10 @@ export function VideoCallOverlay({
     (preferSaved = false) => {
       if (typeof window === "undefined") return;
       const el = cardRef.current;
-      const width = el?.offsetWidth || (minimized ? 148 : 272);
-      const height = el?.offsetHeight || (minimized ? 136 : 265);
+      const fallbackWidth = minimized ? 156 : isMultiPeerGrid ? 320 : 272;
+      const fallbackHeight = minimized ? 140 : isMultiPeerGrid ? 310 : 265;
+      const width = el?.offsetWidth || fallbackWidth;
+      const height = el?.offsetHeight || fallbackHeight;
 
       setPosition((prev) => {
         if (preferSaved || !prev) {
@@ -201,7 +325,6 @@ export function VideoCallOverlay({
           if (saved) {
             return clampToViewport(saved.x, saved.y, width, height);
           }
-          // Default: bottom-right with safe 12px edge margin
           return clampToViewport(
             window.innerWidth - width - EDGE_MARGIN,
             window.innerHeight - height - EDGE_MARGIN - 4,
@@ -212,7 +335,7 @@ export function VideoCallOverlay({
         return clampToViewport(prev.x, prev.y, width, height);
       });
     },
-    [minimized]
+    [minimized, isMultiPeerGrid]
   );
 
   useEffect(() => {
@@ -223,7 +346,7 @@ export function VideoCallOverlay({
       syncPositionIntoBounds(shouldLoadSaved);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [isVideoActive, minimized, syncPositionIntoBounds]);
+  }, [isVideoActive, minimized, isMultiPeerGrid, effectivePeers.length, syncPositionIntoBounds]);
 
   // Keep inside viewport on window resize / mobile orientation change
   useEffect(() => {
@@ -233,31 +356,7 @@ export function VideoCallOverlay({
     return () => window.removeEventListener("resize", onResize);
   }, [isVideoActive, syncPositionIntoBounds]);
 
-  // Attach remote audio stream for voice-only calls
-  useEffect(() => {
-    const audioEl = remoteAudioRef.current;
-    if (!audioEl) return;
-    if (isVoiceActive && remoteStream) {
-      audioEl.srcObject = remoteStream;
-      void audioEl.play().catch(() => {});
-    } else {
-      audioEl.srcObject = null;
-    }
-  }, [isVoiceActive, remoteStream]);
-
-  // Attach remote video+audio stream for video calls
-  useEffect(() => {
-    const videoEl = remoteVideoRef.current;
-    if (!videoEl) return;
-    if (isVideoActive && remoteStream) {
-      videoEl.srcObject = remoteStream;
-      void videoEl.play().catch(() => {});
-    } else {
-      videoEl.srcObject = null;
-    }
-  }, [isVideoActive, remoteStream, minimized]);
-
-  // Attach local self-preview stream (muted locally)
+  // Attach local self-preview stream (always muted locally)
   useEffect(() => {
     const videoEl = localVideoRef.current;
     if (!videoEl) return;
@@ -267,11 +366,10 @@ export function VideoCallOverlay({
     } else {
       videoEl.srcObject = null;
     }
-  }, [isVideoActive, minimized, localStream]);
+  }, [isVideoActive, minimized, localStream, isMultiPeerGrid]);
 
   /* ---------- Pointer Events Dragging (Touch + Mouse) ---------- */
   function handleDragPointerDown(e: React.PointerEvent<HTMLElement>) {
-    // Never start drag when interacting with internal control buttons
     if ((e.target as HTMLElement | null)?.closest("button")) {
       return;
     }
@@ -331,14 +429,23 @@ export function VideoCallOverlay({
     e.stopPropagation();
   }
 
-  const hasRemoteVideoTrack = Boolean(
-    remoteStream && remoteStream.getVideoTracks().length > 0
-  );
+  const singleRemotePeer = effectivePeers[0] ?? null;
+
+  const headerTitle = isGroupCall
+    ? effectivePeers.length === 0
+      ? "مكالمة جماعية (بانتظار مشاركين)"
+      : `فيديو جماعي (${totalInCall} مشاركين)`
+    : minimized
+    ? partnerName
+    : `فيديو • ${partnerName}`;
 
   return (
     <>
-      {/* Hidden Remote Audio Element for Voice-Only Calls */}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      {/* Dedicated Per-Peer Hidden Audio Elements (Voice Calls & Minimized Video Calls) */}
+      {useDedicatedAudioPlayers &&
+        effectivePeers.map((peer) => (
+          <PeerAudioPlayer key={peer.peerId} stream={peer.stream} />
+        ))}
 
       {/* Camera / Microphone / Connection Error Alert */}
       {error && (
@@ -378,7 +485,11 @@ export function VideoCallOverlay({
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] font-black text-[var(--th-p1-text)]">
-                  {callType === "video"
+                  {isGroupCall
+                    ? callType === "video"
+                      ? "مكالمة فيديو جماعية 📹"
+                      : "مكالمة صوتية جماعية 📞"
+                    : callType === "video"
                     ? "مكالمة فيديو واردة 📹"
                     : "مكالمة صوتية واردة 📞"}
                 </p>
@@ -402,7 +513,7 @@ export function VideoCallOverlay({
                 ) : (
                   <Phone className="h-4 w-4" />
                 )}
-                <span>قبول</span>
+                <span>{isGroupCall ? "انضمام" : "قبول"}</span>
               </button>
 
               <button
@@ -412,107 +523,162 @@ export function VideoCallOverlay({
                 className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-2.5 text-xs font-black text-white shadow-md transition hover:bg-rose-500 active:scale-95 disabled:opacity-60"
               >
                 <PhoneOff className="h-4 w-4" />
-                <span>رفض</span>
+                <span>{isGroupCall ? "تجاهل" : "رفض"}</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Active Voice-Only Call Bar */}
+      {/* Active Voice-Only Call Bar (with Multi-Peer Participant Grid in Group Mode) */}
       {isVoiceActive && (
-        <div className="cyber-card animate-fade-in-up flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border-2 border-[var(--th-p2)] px-3.5 py-2.5 glow-cyan">
-          <div className="flex items-center gap-2.5">
-            <span
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                callState === "connected"
-                  ? "bg-emerald-500/20 text-emerald-500"
-                  : "bg-[var(--th-p2-soft)] text-[var(--th-p2-text)] animate-pulse"
-              }`}
-            >
-              {callState === "connected" ? (
-                <Phone className="h-4 w-4" />
-              ) : (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              )}
-            </span>
-
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    callState === "connected"
-                      ? "bg-emerald-500 animate-pulse"
-                      : "bg-amber-400 animate-ping"
-                  }`}
-                />
-                <span className="text-xs font-black text-[var(--th-text)]">
-                  {callState === "calling"
-                    ? `جاري الاتصال بـ ${partnerName}...`
-                    : callState === "connecting"
-                    ? "جاري الربط الصوتي..."
-                    : `متصل مع ${partnerName}`}
-                </span>
-              </div>
-
-              <div className="mt-0.5 flex items-center gap-2 text-[11px] font-bold text-[var(--th-text-muted)]">
+        <div className="cyber-card animate-fade-in-up space-y-2.5 rounded-2xl border-2 border-[var(--th-p2)] px-3.5 py-2.5 glow-cyan">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                  callState === "connected"
+                    ? "bg-emerald-500/20 text-emerald-500"
+                    : "bg-[var(--th-p2-soft)] text-[var(--th-p2-text)] animate-pulse"
+                }`}
+              >
                 {callState === "connected" ? (
-                  <span
-                    dir="ltr"
-                    className="cyber-num font-black text-[var(--th-accent-text)]"
-                  >
-                    {formatDuration(durationSec)}
-                  </span>
+                  isGroupCall ? (
+                    <Users className="h-4 w-4" />
+                  ) : (
+                    <Phone className="h-4 w-4" />
+                  )
                 ) : (
-                  <span>مكالمة صوتية مباشرة</span>
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 )}
-                {isMuted && (
-                  <span className="rounded bg-rose-500/20 px-1.5 text-[10px] font-black text-rose-500">
-                    المايك مكتوم
+              </span>
+
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      callState === "connected"
+                        ? "bg-emerald-500 animate-pulse"
+                        : "bg-amber-400 animate-ping"
+                    }`}
+                  />
+                  <span className="text-xs font-black text-[var(--th-text)]">
+                    {isGroupCall
+                      ? effectivePeers.length === 0
+                        ? "بانتظار انضمام مشاركين..."
+                        : callState === "connected"
+                        ? `مكالمة جماعية (${totalInCall} مشاركين)`
+                        : "جاري ربط المشاركين صوتياً..."
+                      : callState === "calling"
+                      ? `جاري الاتصال بـ ${partnerName}...`
+                      : callState === "connecting"
+                      ? "جاري الربط الصوتي..."
+                      : `متصل مع ${partnerName}`}
                   </span>
-                )}
+                </div>
+
+                <div className="mt-0.5 flex items-center gap-2 text-[11px] font-bold text-[var(--th-text-muted)]">
+                  {callState === "connected" ? (
+                    <span
+                      dir="ltr"
+                      className="cyber-num font-black text-[var(--th-accent-text)]"
+                    >
+                      {formatDuration(durationSec)}
+                    </span>
+                  ) : (
+                    <span>
+                      {isGroupCall
+                        ? "مكالمة صوتية جماعية Mesh"
+                        : "مكالمة صوتية مباشرة"}
+                    </span>
+                  )}
+                  {isMuted && (
+                    <span className="rounded bg-rose-500/20 px-1.5 text-[10px] font-black text-rose-500">
+                      المايك مكتوم
+                    </span>
+                  )}
+                </div>
               </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                title={isMuted ? "تشغيل الميكروفون" : "كتم الميكروفون"}
+                className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-black transition active:scale-95 ${
+                  isMuted
+                    ? "border-amber-500 bg-amber-500/20 text-amber-500"
+                    : "border-[var(--th-border)] bg-[var(--th-surface-alt)] text-[var(--th-text)] hover:border-[var(--th-p2)]"
+                }`}
+              >
+                {isMuted ? (
+                  <>
+                    <MicOff className="h-3.5 w-3.5" />
+                    <span>إلغاء الكتم</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-3.5 w-3.5" />
+                    <span>كتم</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onHangUp}
+                title="إنهاء المكالمة"
+                className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-2 text-xs font-black text-white shadow-sm transition hover:bg-rose-500 active:scale-95"
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+                <span>{isGroupCall ? "مغادرة" : "إنهاء"}</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleMute}
-              title={isMuted ? "تشغيل الميكروفون" : "كتم الميكروفون"}
-              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-black transition active:scale-95 ${
-                isMuted
-                  ? "border-amber-500 bg-amber-500/20 text-amber-500"
-                  : "border-[var(--th-border)] bg-[var(--th-surface-alt)] text-[var(--th-text)] hover:border-[var(--th-p2)]"
-              }`}
-            >
-              {isMuted ? (
-                <>
-                  <MicOff className="h-3.5 w-3.5" />
-                  <span>إلغاء الكتم</span>
-                </>
-              ) : (
-                <>
-                  <Mic className="h-3.5 w-3.5" />
-                  <span>كتم</span>
-                </>
-              )}
-            </button>
+          {/* Group Voice Participants Grid */}
+          {isGroupCall && (
+            <div className="flex flex-wrap gap-1.5 border-t border-[var(--th-border-subtle)] pt-2">
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] px-2.5 py-1 text-[11px] font-black text-[var(--th-p1-text)]">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    isMuted ? "bg-rose-500" : "bg-emerald-500 animate-pulse"
+                  }`}
+                />
+                <span>{myName} (أنت)</span>
+                {isMuted && <MicOff className="h-3 w-3 text-rose-500" />}
+              </div>
 
-            <button
-              type="button"
-              onClick={onHangUp}
-              title="إنهاء المكالمة"
-              className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-2 text-xs font-black text-white shadow-sm transition hover:bg-rose-500 active:scale-95"
-            >
-              <PhoneOff className="h-3.5 w-3.5" />
-              <span>إنهاء</span>
-            </button>
-          </div>
+              {effectivePeers.map((peer) => {
+                const isConnected = peer.connectionState === "connected";
+                return (
+                  <div
+                    key={peer.peerId}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-surface-alt)] px-2.5 py-1 text-[11px] font-black text-[var(--th-text)]"
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        isConnected
+                          ? "bg-emerald-500"
+                          : "bg-amber-400 animate-pulse"
+                      }`}
+                    />
+                    <span>{peer.name}</span>
+                    {!isConnected && (
+                      <span className="text-[10px] font-bold text-[var(--th-text-muted)]">
+                        (يربط...)
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Draggable Floating Video Call Card (Touch + Mouse Pointer Events, Viewport Bounds & Snap) */}
+      {/* Draggable Floating Video Call Card (Single PiP OR Multi-Peer Group Grid) */}
       {isVideoActive && (
         <aside
           ref={cardRef}
@@ -536,7 +702,9 @@ export function VideoCallOverlay({
               : "transition-[left,top,width] duration-200 ease-out"
           } ${
             minimized
-              ? "w-[148px] rounded-2xl"
+              ? "w-[156px] rounded-2xl"
+              : isMultiPeerGrid
+              ? "w-[min(324px,calc(100vw-1.5rem))] sm:w-[360px] rounded-3xl"
               : "w-[min(272px,calc(100vw-2rem))] sm:w-[300px] rounded-3xl"
           }`}
         >
@@ -551,7 +719,7 @@ export function VideoCallOverlay({
             <div className="flex min-w-0 items-center gap-1.5">
               <GripHorizontal className="h-4 w-4 shrink-0 text-[var(--th-p1-text)]" />
               <span className="truncate text-[10px] font-black text-[var(--th-text-secondary)]">
-                {minimized ? partnerName : `فيديو • ${partnerName}`}
+                {headerTitle}
               </span>
             </div>
 
@@ -573,79 +741,130 @@ export function VideoCallOverlay({
             </div>
           </div>
 
-          {/* Main Partner Video Canvas (Also Draggable via touch-none) */}
+          {/* Main Video Canvas (Draggable via touch-none) */}
           <div
             onPointerDown={handleDragPointerDown}
             onPointerMove={handleDragPointerMove}
             onPointerUp={handleDragPointerEnd}
             onPointerCancel={handleDragPointerEnd}
             className={`touch-none select-none relative w-full cursor-grab overflow-hidden bg-black/90 active:cursor-grabbing ${
-              minimized ? "h-[106px]" : "aspect-[4/3]"
+              minimized
+                ? "h-[108px]"
+                : isMultiPeerGrid
+                ? "max-h-[300px] overflow-y-auto p-1.5"
+                : "aspect-[4/3]"
             }`}
           >
-            <video
-              ref={remoteVideoRef}
-              autoPlay
-              playsInline
-              className={`pointer-events-none h-full w-full object-cover ${
-                hasRemoteVideoTrack ? "opacity-100" : "opacity-0"
-              }`}
-            />
-
-            {/* Waiting / Connecting Placeholder */}
-            {!hasRemoteVideoTrack && (
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-gradient-to-b from-black/60 to-black/90 px-3 text-center">
-                <Loader2 className="h-6 w-6 animate-spin text-[var(--th-p2)]" />
-                <p className="text-[11px] font-black text-white">
-                  {callState === "calling"
-                    ? `جاري الاتصال بـ ${partnerName}...`
-                    : "جاري الربط بالفيديو..."}
-                </p>
-              </div>
-            )}
-
-            {/* Minimized Quick Expand + HangUp Buttons */}
-            {minimized && (
-              <div className="absolute right-1.5 bottom-1.5 left-1.5 flex items-center justify-between gap-1">
-                <button
-                  type="button"
-                  onPointerDown={stopButtonPointerDown}
-                  onClick={() => setMinimized(false)}
-                  aria-label="تكبير نافذة الفيديو"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-black/75 text-white backdrop-blur-xs transition hover:bg-black/95 active:scale-90"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onPointerDown={stopButtonPointerDown}
-                  onClick={onHangUp}
-                  aria-label="إنهاء المكالمة"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600 text-white transition hover:bg-rose-500 active:scale-90"
-                >
-                  <PhoneOff className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-
-            {/* Self Picture-in-Picture (PiP) Mirrored Thumbnail (Expanded Only) */}
-            {!minimized && (
-              <div className="pointer-events-none absolute top-2 left-2 h-[78px] w-[60px] overflow-hidden rounded-xl border-2 border-white/60 bg-black/85 shadow-lg">
-                <video
-                  ref={localVideoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className={`h-full w-full object-cover ${
-                    facingMode === "user" ? "scale-x-[-1]" : ""
-                  } ${isCameraOff ? "opacity-0" : "opacity-100"}`}
-                />
-                {isCameraOff && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 text-white/80">
-                    <VideoOff className="h-4 w-4" />
+            {/* Minimized View: Compact Preview + Participant Count Badge (Audio handled by PeerAudioPlayer above) */}
+            {minimized ? (
+              <>
+                {singleRemotePeer ? (
+                  <PeerVideoTile peer={singleRemotePeer} muted compact />
+                ) : (
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-gradient-to-b from-black/60 to-black/90 px-2 text-center">
+                    <Loader2 className="h-5 w-5 animate-spin text-[var(--th-p2)]" />
+                    <span className="text-[10px] font-black text-white">
+                      {isGroupCall ? "بانتظار مشاركين..." : "جاري الربط..."}
+                    </span>
                   </div>
                 )}
+
+                {isGroupCall && effectivePeers.length > 0 && (
+                  <span className="pointer-events-none absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-black text-white">
+                    <Users className="h-3 w-3 text-[var(--th-p2)]" />
+                    <span>{totalInCall}</span>
+                  </span>
+                )}
+
+                <div className="absolute right-1.5 bottom-1.5 left-1.5 flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onPointerDown={stopButtonPointerDown}
+                    onClick={() => setMinimized(false)}
+                    aria-label="تكبير نافذة الفيديو"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-black/75 text-white backdrop-blur-xs transition hover:bg-black/95 active:scale-90"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={stopButtonPointerDown}
+                    onClick={onHangUp}
+                    aria-label="إنهاء المكالمة"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600 text-white transition hover:bg-rose-500 active:scale-90"
+                  >
+                    <PhoneOff className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </>
+            ) : isMultiPeerGrid ? (
+              /* Multi-Peer Group Video Grid (3+ Participants: 2-Column Responsive Grid) */
+              <div className="grid grid-cols-2 gap-1.5">
+                {effectivePeers.map((peer) => (
+                  <div key={peer.peerId} className="aspect-[4/3] w-full">
+                    <PeerVideoTile peer={peer} />
+                  </div>
+                ))}
+
+                {/* Self Mirrored Tile Inside the Grid */}
+                <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-white/25 bg-black/85">
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={`pointer-events-none h-full w-full object-cover ${
+                      facingMode === "user" ? "scale-x-[-1]" : ""
+                    } ${isCameraOff ? "opacity-0" : "opacity-100"}`}
+                  />
+                  {isCameraOff && (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/85 text-white/80">
+                      <VideoOff className="h-4 w-4" />
+                      <span className="text-[10px] font-bold">الكاميرا مغلقة</span>
+                    </div>
+                  )}
+                  <div className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-black text-white">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--th-p1)]" />
+                    <span>{myName} (أنت)</span>
+                  </div>
+                </div>
               </div>
+            ) : (
+              /* Single Remote Peer (or Waiting for First Peer): Full Frame + Self PiP Thumbnail */
+              <>
+                {singleRemotePeer ? (
+                  <PeerVideoTile peer={singleRemotePeer} />
+                ) : (
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-gradient-to-b from-black/60 to-black/90 px-3 text-center">
+                    <Loader2 className="h-6 w-6 animate-spin text-[var(--th-p2)]" />
+                    <p className="text-[11px] font-black text-white">
+                      {isGroupCall
+                        ? "بانتظار انضمام مشاركين للفيديو..."
+                        : callState === "calling"
+                        ? `جاري الاتصال بـ ${partnerName}...`
+                        : "جاري الربط بالفيديو..."}
+                    </p>
+                  </div>
+                )}
+
+                {/* Self Picture-in-Picture (PiP) Mirrored Thumbnail */}
+                <div className="pointer-events-none absolute top-2 left-2 h-[78px] w-[60px] overflow-hidden rounded-xl border-2 border-white/60 bg-black/85 shadow-lg">
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={`h-full w-full object-cover ${
+                      facingMode === "user" ? "scale-x-[-1]" : ""
+                    } ${isCameraOff ? "opacity-0" : "opacity-100"}`}
+                  />
+                  {isCameraOff && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 text-white/80">
+                      <VideoOff className="h-4 w-4" />
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </div>
 
@@ -719,8 +938,8 @@ export function VideoCallOverlay({
                 type="button"
                 onPointerDown={stopButtonPointerDown}
                 onClick={onHangUp}
-                title="إنهاء المكالمة"
-                aria-label="إنهاء المكالمة"
+                title={isGroupCall ? "مغادرة المكالمة" : "إنهاء المكالمة"}
+                aria-label={isGroupCall ? "مغادرة المكالمة" : "إنهاء المكالمة"}
                 className="inline-flex h-9 w-10 items-center justify-center rounded-xl bg-rose-600 text-white shadow-sm transition hover:bg-rose-500 active:scale-90"
               >
                 <PhoneOff className="h-4 w-4" />

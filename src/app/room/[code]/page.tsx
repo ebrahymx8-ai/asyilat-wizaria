@@ -92,14 +92,20 @@ export default function RoomPage() {
   const [error, setError] = useState<string | null>(null);
 
   const voiceMyRole = session?.role ?? "guest";
+  const voiceMyPeerId = session?.playerKey ?? "p2";
   const voiceMyName =
     (session?.playerKey && players.byId[session.playerKey]?.name) ||
     (session?.playerKey === "p1"
       ? players.p1?.name || room?.hostName || session.name
       : session?.name || players.p2?.name || "الضيف");
+  const roomSectionForCall: SectionId = room
+    ? resolveRoomSection(room)
+    : "couples";
 
   const mediaCall = useMediaCall({
     roomCode,
+    section: roomSectionForCall,
+    myPeerId: voiceMyPeerId,
     myRole: voiceMyRole,
     myName: voiceMyName,
     enabled: Boolean(session && room),
@@ -515,12 +521,14 @@ export default function RoomPage() {
         }}
       />
 
-      {/* Live Voice & Floating PiP Video Call Overlay + Incoming Ringing Banner */}
+      {/* Live Voice & Floating PiP/Grid Video Call Overlay + Incoming Ringing Banner */}
       <VideoCallOverlay
         callState={mediaCall.callState}
         callType={mediaCall.callType}
+        isGroupCall={mediaCall.isGroupCall}
         incomingCallerName={mediaCall.incomingCallerName}
         partnerName={isHost ? guestName : hostName}
+        myName={myPlayerName}
         isMuted={mediaCall.isMuted}
         isCameraOff={mediaCall.isCameraOff}
         facingMode={mediaCall.facingMode}
@@ -530,6 +538,7 @@ export default function RoomPage() {
         busy={mediaCall.busy}
         localStream={mediaCall.localStream}
         remoteStream={mediaCall.remoteStream}
+        remotePeers={mediaCall.remotePeers}
         onAccept={() => void mediaCall.acceptCall()}
         onReject={() => void mediaCall.rejectCall()}
         onHangUp={() => void mediaCall.hangUp()}
