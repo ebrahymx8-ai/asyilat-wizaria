@@ -18,6 +18,7 @@ import { CyberLogo } from "@/components/CyberLogo";
 import { RoomHeader } from "@/components/RoomHeader";
 import { WaitingRoom } from "@/components/WaitingRoom";
 import { GameMenu } from "@/components/GameMenu";
+import { RoomChat } from "@/components/RoomChat";
 import { SessionSummaryModal } from "@/components/SessionSummaryModal";
 import { useSection } from "@/components/SectionProvider";
 import { XoGame } from "@/components/games/XoGame";
@@ -448,7 +449,7 @@ export default function RoomPage() {
   const summaryVisible = localSummaryOpen;
 
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3.5 px-3.5 py-3 pb-8">
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3.5 px-3.5 py-3 pb-24">
       {/* Sticky Live HUD Header with Adaptive Logo, Section Switcher, Spicy Pack, Presence & Resync */}
       <RoomHeader
         roomCode={roomCode}
@@ -598,6 +599,15 @@ export default function RoomPage() {
         room={room}
         hostName={hostName}
         guestName={guestName}
+      />
+
+      {/* Realtime Room Chat Drawer & Floating Button */}
+      <RoomChat
+        roomCode={roomCode}
+        myRole={session.role}
+        myName={isHost ? hostName : guestName}
+        section={activeSection}
+        listenerVersion={listenerVersion}
       />
     </main>
   );

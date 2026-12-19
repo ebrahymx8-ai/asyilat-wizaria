@@ -5,7 +5,10 @@ import {
   getDocFromServer,
   getDocs,
   getDocsFromServer,
+  limitToLast,
   onSnapshot,
+  orderBy,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -30,6 +33,7 @@ import {
   type SectionId,
 } from "./sections";
 import type {
+  ChatMessage,
   GameMode,
   GameStatePayload,
   MemoryCardItem,
@@ -37,6 +41,7 @@ import type {
   MindMeldState,
   PlayerDoc,
   PlayerKey,
+  PlayerRole,
   RoomDoc,
   RoomSession,
   RoundTimerState,
@@ -1553,4 +1558,68 @@ export async function awardMindMeldMatch(roomCode: string): Promise<void> {
 
 export async function nextMindMeldQuestion(roomCode: string): Promise<void> {
   await skipCurrentQuestionAsHost(roomCode);
+}
+
+/* =========================================================
+   Realtime Room Chat (couples_rooms/{roomCode}/messages)
+   ========================================================= */
+
+export const MAX_CHAT_MESSAGE_LENGTH = 250;
+
+export async function sendRoomMessage(
+  roomCode: string,
+  senderRole: PlayerRole,
+  senderName: string,
+  rawText: string
+): Promise<void> {
+  const cleanText = rawText.trim().slice(0, MAX_CHAT_MESSAGE_LENGTH);
+  if (!cleanText) return;
+
+  const db = getDbOrThrow();
+  const messagesCol = collection(db, ROOMS_COLLECTION, roomCode, "messages");
+  const newMsgRef = doc(messagesCol);
+
+  await setDoc(newMsgRef, {
+    id: newMsgRef.id,
+    senderRole,
+    senderName: senderName.trim() || (senderRole === "host" ? "المضيف" : "الضيف"),
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export function subscribeToRoomMessages(
+  roomCode: string,
+  onData: (messages: ChatMessage[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const db = getDbOrThrow();
+  const messagesCol = collection(db, ROOMS_COLLECTION, roomCode, "messages");
+  const messagesQuery = query(
+    messagesCol,
+    orderBy("createdAt", "asc"),
+    limitToLast(120)
+  );
+
+  return onSnapshot(
+    messagesQuery,
+    (snapshot) => {
+      const list: ChatMessage[] = [];
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        list.push({
+          id: typeof data.id === "string" && data.id ? data.id : docSnap.id,
+          senderRole: data.senderRole === "host" ? "host" : "guest",
+          senderName:
+            typeof data.senderName === "string" ? data.senderName : "لاعب",
+          text: typeof data.text === "string" ? data.text : "",
+          createdAt: data.createdAt ?? null,
+        });
+      });
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
 }

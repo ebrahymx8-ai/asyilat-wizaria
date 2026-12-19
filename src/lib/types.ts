@@ -170,3 +170,11 @@ export interface RoomSession {
   role: PlayerRole;
   name: string;
 }
+
+export interface ChatMessage {
+  id: string;
+  senderRole: PlayerRole;
+  senderName: string;
+  text: string;
+  createdAt: Timestamp | null;
+}
