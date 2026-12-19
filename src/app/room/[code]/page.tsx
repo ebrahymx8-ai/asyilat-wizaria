@@ -20,7 +20,9 @@ import { WaitingRoom } from "@/components/WaitingRoom";
 import { GameMenu } from "@/components/GameMenu";
 import { RoomChat } from "@/components/RoomChat";
 import { SessionSummaryModal } from "@/components/SessionSummaryModal";
+import { VoiceCallBar } from "@/components/VoiceCallBar";
 import { useSection } from "@/components/SectionProvider";
+import { useVoiceCall } from "@/hooks/useVoiceCall";
 import { XoGame } from "@/components/games/XoGame";
 import { WhoIsMoreGame } from "@/components/games/WhoIsMoreGame";
 import { WouldYouRatherGame } from "@/components/games/WouldYouRatherGame";
@@ -78,6 +80,19 @@ export default function RoomPage() {
   const [spicyBusy, setSpicyBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const voiceMyRole = session?.role ?? "guest";
+  const voiceMyName =
+    session?.playerKey === "p1"
+      ? players.p1?.name || room?.hostName || session.name
+      : players.p2?.name || session?.name || "الضيف";
+
+  const voiceCall = useVoiceCall({
+    roomCode,
+    myRole: voiceMyRole,
+    myName: voiceMyName,
+    enabled: Boolean(session && room),
+  });
 
   useEffect(() => {
     if (!roomCode) return;
@@ -450,7 +465,7 @@ export default function RoomPage() {
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3.5 px-3.5 py-3 pb-24">
-      {/* Sticky Live HUD Header with Adaptive Logo, Section Switcher, Spicy Pack, Presence & Resync */}
+      {/* Sticky Live HUD Header with Adaptive Logo, Voice Call, Section Switcher, Spicy Pack, Presence & Resync */}
       <RoomHeader
         roomCode={roomCode}
         room={room}
@@ -459,11 +474,37 @@ export default function RoomPage() {
         sectionBusy={sectionBusy}
         spicyBusy={spicyBusy}
         resyncing={resyncing}
+        callState={voiceCall.callState}
+        callBusy={voiceCall.busy}
+        canStartCall={!isWaitingForGuest}
+        onStartCall={() => void voiceCall.startCall()}
         onChangeSection={handleChangeSection}
         onToggleSpicy={handleToggleSpicyMode}
         onResync={handleResyncRoom}
         onOpenSummary={() => void handleOpenSummary(false)}
-        onExit={() => router.push("/")}
+        onExit={() => {
+          if (voiceCall.callState !== "idle") {
+            void voiceCall.hangUp();
+          }
+          router.push("/");
+        }}
+      />
+
+      {/* Live Voice Call Bar & Incoming Ringing Floating Banner */}
+      <VoiceCallBar
+        callState={voiceCall.callState}
+        incomingCallerName={voiceCall.incomingCallerName}
+        partnerName={isHost ? guestName : hostName}
+        isMuted={voiceCall.isMuted}
+        durationSec={voiceCall.durationSec}
+        error={voiceCall.error}
+        busy={voiceCall.busy}
+        remoteAudioRef={voiceCall.remoteAudioRef}
+        onAccept={() => void voiceCall.acceptCall()}
+        onReject={() => void voiceCall.rejectCall()}
+        onHangUp={() => void voiceCall.hangUp()}
+        onToggleMute={voiceCall.toggleMute}
+        onClearError={voiceCall.clearError}
       />
 
       {error && (

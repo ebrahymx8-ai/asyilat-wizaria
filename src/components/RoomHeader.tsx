@@ -11,6 +11,7 @@ import {
   HeartHandshake,
   Layers,
   Link2,
+  Phone,
   RefreshCw,
   ShieldCheck,
   User,
@@ -18,6 +19,7 @@ import {
 import { CyberLogo } from "@/components/CyberLogo";
 import { SectionSwitcher } from "@/components/SectionSwitcher";
 import { resolveRoomSection, type SectionId } from "@/lib/sections";
+import type { UiCallState } from "@/hooks/useVoiceCall";
 import type { PlayerDoc, PlayerKey, RoomDoc } from "@/lib/types";
 
 const ONLINE_THRESHOLD_MS = 35_000;
@@ -30,6 +32,10 @@ interface RoomHeaderProps {
   sectionBusy?: boolean;
   spicyBusy?: boolean;
   resyncing?: boolean;
+  callState?: UiCallState;
+  callBusy?: boolean;
+  canStartCall?: boolean;
+  onStartCall?: () => void;
   onChangeSection: (section: SectionId) => void;
   onToggleSpicy?: (enabled: boolean) => void;
   onResync?: () => Promise<void> | void;
@@ -61,6 +67,10 @@ export function RoomHeader({
   sectionBusy = false,
   spicyBusy = false,
   resyncing = false,
+  callState = "idle",
+  callBusy = false,
+  canStartCall = false,
+  onStartCall,
   onChangeSection,
   onToggleSpicy,
   onResync,
@@ -214,6 +224,37 @@ export function RoomHeader({
                 className={`h-3.5 w-3.5 ${resyncing ? "animate-spin text-[var(--th-p2)]" : ""}`}
               />
               <span>{justResynced ? "تحدّث ✓" : "مزامنة"}</span>
+            </button>
+          )}
+
+          {onStartCall && (
+            <button
+              type="button"
+              onClick={onStartCall}
+              disabled={!canStartCall || callBusy || callState !== "idle"}
+              title={
+                !canStartCall
+                  ? "بانتظار دخول الطرف الآخر للغرفة"
+                  : callState !== "idle"
+                  ? "المكالمة الصوتية نشطة"
+                  : "بدء مكالمة صوتية مباشرة"
+              }
+              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-black transition active:scale-95 disabled:opacity-55 ${
+                callState === "connected"
+                  ? "border-emerald-500 bg-emerald-500/20 text-emerald-500"
+                  : callState !== "idle"
+                  ? "border-[var(--th-p2)] bg-[var(--th-p2-soft)] text-[var(--th-p2-text)] animate-pulse"
+                  : "border-[var(--th-p1-border)] bg-[var(--th-p1)] text-[var(--th-p1-on)] glow-pink"
+              }`}
+            >
+              <Phone className="h-3.5 w-3.5" />
+              <span>
+                {callState === "connected"
+                  ? "متصل"
+                  : callState !== "idle"
+                  ? "جاري..."
+                  : "اتصال صوتي"}
+              </span>
             </button>
           )}
 

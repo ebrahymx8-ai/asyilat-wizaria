@@ -178,3 +178,20 @@ export interface ChatMessage {
   text: string;
   createdAt: Timestamp | null;
 }
+
+export type VoiceCallStatus = "idle" | "ringing" | "connected" | "ended";
+
+export interface VoiceCallSignalSdp {
+  type: RTCSdpType;
+  sdp: string;
+}
+
+export interface VoiceCallDoc {
+  callId: string | null;
+  status: VoiceCallStatus;
+  callerRole: PlayerRole | null;
+  callerName: string | null;
+  offer: VoiceCallSignalSdp | null;
+  answer: VoiceCallSignalSdp | null;
+  updatedAt: Timestamp | null;
+}
