@@ -62,8 +62,12 @@ export interface XoGameState {
 }
 
 export interface WhoIsMoreState {
-  order: number[];
-  step: number;
+  currentQuestionId?: string;
+  usedQuestionIds?: string[];
+  cycleNotice?: string | null;
+  /** Legacy fields kept optional for backward compatibility */
+  order?: number[];
+  step?: number;
   answers: {
     p1: PlayerKey | null;
     p2: PlayerKey | null;
@@ -73,8 +77,11 @@ export interface WhoIsMoreState {
 }
 
 export interface WouldYouRatherState {
-  order: number[];
-  step: number;
+  currentQuestionId?: string;
+  usedQuestionIds?: string[];
+  cycleNotice?: string | null;
+  order?: number[];
+  step?: number;
   answers: {
     p1: "A" | "B" | null;
     p2: "A" | "B" | null;
@@ -85,9 +92,12 @@ export interface WouldYouRatherState {
 
 export interface TruthDareState {
   cardType: "truth" | "dare" | null;
-  cardIndex: number | null;
-  usedTruth: number[];
-  usedDare: number[];
+  currentQuestionId?: string | null;
+  usedQuestionIds?: string[];
+  cycleNotice?: string | null;
+  cardIndex?: number | null;
+  usedTruth?: number[];
+  usedDare?: number[];
   skipsRemaining: {
     p1: number;
     p2: number;
@@ -114,8 +124,11 @@ export interface MemoryGameState {
 }
 
 export interface MindMeldState {
-  order: number[];
-  step: number;
+  currentQuestionId?: string;
+  usedQuestionIds?: string[];
+  cycleNotice?: string | null;
+  order?: number[];
+  step?: number;
   answers: {
     p1: string | null;
     p2: string | null;

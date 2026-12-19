@@ -8,7 +8,10 @@ import {
   HeartHandshake,
   Zap,
 } from "lucide-react";
-import { getWouldYouRatherItems } from "@/lib/couplesData";
+import {
+  findDilemmaById,
+  getWouldYouRatherPool,
+} from "@/lib/questionEngine";
 import { resolveRoomSection } from "@/lib/sections";
 import { SpicyBadge } from "@/components/SpicyBadge";
 import {
@@ -37,12 +40,14 @@ export function WouldYouRatherGame({
   const isHost = myKey === "p1";
   const otherKey: PlayerKey = myKey === "p1" ? "p2" : "p1";
 
-  const items = getWouldYouRatherItems(resolveRoomSection(room));
-  const order = state?.order ?? [0];
-  const step = state?.step ?? 0;
-  const questionIdx = order[step % order.length] ?? 0;
-  const item = items[questionIdx] ?? items[0];
+  const pool = getWouldYouRatherPool(resolveRoomSection(room));
+  const legacyIdx =
+    state?.order && typeof state?.step === "number"
+      ? state.order[state.step % state.order.length]
+      : null;
+  const item = findDilemmaById(pool, state?.currentQuestionId, legacyIdx);
   const isSpicy = Boolean(item.spicy);
+  const cycleNotice = state?.cycleNotice ?? null;
 
   const myAnswer = state?.answers?.[myKey] ?? null;
   const partnerAnswer = state?.answers?.[otherKey] ?? null;
@@ -77,7 +82,7 @@ export function WouldYouRatherGame({
   return (
     <section className="cyber-card animate-fade-in-up rounded-3xl p-4 sm:p-5 space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div>
           <span className="text-[11px] font-bold text-[var(--th-accent-text)]">
             تصويت سري • وش تختار؟
@@ -86,13 +91,14 @@ export function WouldYouRatherGame({
             لو خيروك الثنائي
           </h2>
         </div>
-        <div className="flex items-center gap-2">
-          {isSpicy && <SpicyBadge compact />}
-          <span className="cyber-num rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1 text-xs font-black text-[var(--th-accent-text)]">
-            {step + 1} / {order.length}
-          </span>
-        </div>
+        {isSpicy && <SpicyBadge compact />}
       </div>
+
+      {cycleNotice && (
+        <div className="rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1.5 text-center text-[11px] font-extrabold text-[var(--th-accent-text)]">
+          {cycleNotice}
+        </div>
+      )}
 
       {/* Option A Card (P1 Accent) */}
       <button

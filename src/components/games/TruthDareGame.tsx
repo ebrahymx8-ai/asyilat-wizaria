@@ -11,7 +11,11 @@ import {
 } from "lucide-react";
 import { RoundTimer } from "@/components/RoundTimer";
 import { SpicyBadge } from "@/components/SpicyBadge";
-import { getDareItems, getTruthItems } from "@/lib/couplesData";
+import {
+  findQuestionById,
+  getDarePool,
+  getTruthPool,
+} from "@/lib/questionEngine";
 import { resolveRoomSection } from "@/lib/sections";
 import {
   completeTruthOrDareCard,
@@ -48,17 +52,22 @@ export function TruthDareGame({
   const p2Skips = state?.skipsRemaining?.p2 ?? 2;
 
   const section = resolveRoomSection(room);
-  const truthItems = getTruthItems(section);
-  const dareItems = getDareItems(section);
-  const hasCard = state?.cardType !== null && state?.cardIndex !== null;
+  const truthPool = getTruthPool(section);
+  const darePool = getDarePool(section);
+  const hasCard = Boolean(
+    state?.cardType &&
+      (state?.currentQuestionId ||
+        (typeof state?.cardIndex === "number" && state.cardIndex >= 0))
+  );
   const activeItem =
-    state?.cardType === "truth" && state.cardIndex !== null
-      ? truthItems[state.cardIndex] ?? truthItems[0]
-      : state?.cardType === "dare" && state.cardIndex !== null
-      ? dareItems[state.cardIndex] ?? dareItems[0]
+    hasCard && state?.cardType === "truth"
+      ? findQuestionById(truthPool, state.currentQuestionId, state.cardIndex)
+      : hasCard && state?.cardType === "dare"
+      ? findQuestionById(darePool, state.currentQuestionId, state.cardIndex)
       : null;
   const cardText = activeItem?.text ?? null;
   const isSpicy = Boolean(activeItem?.spicy);
+  const cycleNotice = state?.cycleNotice ?? null;
 
   async function handleDraw(type: "truth" | "dare") {
     if (!isMyTurn || busy) return;
@@ -310,6 +319,12 @@ export function TruthDareGame({
               شاهد {activePlayerName} وهو ينفذ البطاقة...
             </p>
           )}
+        </div>
+      )}
+
+      {cycleNotice && (
+        <div className="rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1.5 text-center text-[11px] font-extrabold text-[var(--th-accent-text)]">
+          {cycleNotice}
         </div>
       )}
 

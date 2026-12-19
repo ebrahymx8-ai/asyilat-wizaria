@@ -8,7 +8,10 @@ import {
   HeartHandshake,
   Sparkles,
 } from "lucide-react";
-import { getWhoIsMoreItems } from "@/lib/couplesData";
+import {
+  findQuestionById,
+  getWhoIsMorePool,
+} from "@/lib/questionEngine";
 import { resolveRoomSection } from "@/lib/sections";
 import { SpicyBadge } from "@/components/SpicyBadge";
 import {
@@ -37,13 +40,19 @@ export function WhoIsMoreGame({
   const isHost = myKey === "p1";
   const otherKey: PlayerKey = myKey === "p1" ? "p2" : "p1";
 
-  const items = getWhoIsMoreItems(resolveRoomSection(room));
-  const order = state?.order ?? [0];
-  const step = state?.step ?? 0;
-  const questionIdx = order[step % order.length] ?? 0;
-  const questionItem = items[questionIdx] ?? items[0];
+  const pool = getWhoIsMorePool(resolveRoomSection(room));
+  const legacyIdx =
+    state?.order && typeof state?.step === "number"
+      ? state.order[state.step % state.order.length]
+      : null;
+  const questionItem = findQuestionById(
+    pool,
+    state?.currentQuestionId,
+    legacyIdx
+  );
   const questionText = questionItem.text;
   const isSpicy = Boolean(questionItem.spicy);
+  const cycleNotice = state?.cycleNotice ?? null;
 
   const myAnswer = state?.answers?.[myKey] ?? null;
   const partnerAnswer = state?.answers?.[otherKey] ?? null;
@@ -79,7 +88,7 @@ export function WhoIsMoreGame({
   return (
     <section className="cyber-card animate-fade-in-up rounded-3xl p-4 sm:p-5 space-y-5">
       {/* Meta */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div>
           <span className="text-[11px] font-bold text-[var(--th-p2-text)]">
             تصويت سري • مين أكثر؟
@@ -88,10 +97,14 @@ export function WhoIsMoreGame({
             اختبار التوافق
           </h2>
         </div>
-        <span className="cyber-num rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1 text-xs font-black text-[var(--th-accent-text)]">
-          {step + 1} / {order.length}
-        </span>
+        {isSpicy && <SpicyBadge compact />}
       </div>
+
+      {cycleNotice && (
+        <div className="rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1.5 text-center text-[11px] font-extrabold text-[var(--th-accent-text)]">
+          {cycleNotice}
+        </div>
+      )}
 
       {/* Question Card */}
       <div
