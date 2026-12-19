@@ -19,6 +19,13 @@ import {
   GIRLS_WHO_IS_MORE,
   GIRLS_WOULD_YOU_RATHER,
 } from "./boysGirlsData";
+import {
+  KIDS_DARE,
+  KIDS_MIND_MELD,
+  KIDS_TRUTH,
+  KIDS_WHO_IS_MORE,
+  KIDS_WOULD_YOU_RATHER,
+} from "./kidsData";
 import type { SectionId } from "./sections";
 
 export interface IndexedQuestion extends QuestionItem {
@@ -784,6 +791,151 @@ const GIRLS_MIND_MELD_EXTRA = buildTextVariations("g_mm", [
 ]);
 
 /* =========================================================
+   4. KIDS EXPANDED BANK (قسم الأطفال — آمن ومرح 100% بدون أي محتوى محرج)
+   ========================================================= */
+
+const KIDS_WIM_EXTRA = buildWhoIsMoreVariations(
+  "k_wim",
+  ["مين أكثر واحد فيكم", "مين البطل اللي", "مين أكثر واحد"],
+  [
+    { text: "يجمع بالونات ملونة في كل حفلة ومناسبة" },
+    { text: "يحب بناء أبراج طويلة من المكعبات بدون ما تطيح" },
+    { text: "يتحمس للعب في الرمل وعلى شاطئ البحر" },
+    { text: "يقرأ قصص المغامرات والأبطال قبل النوم" },
+    { text: "يرسم شمساً وقوس قزح وسحباً ملونة في دفتره" },
+    { text: "يشارك ألعابه وحلوياته مع أصدقائه بكل حب" },
+    { text: "يفوز في لعبة الغميضة ويعرف أفضل أماكن الاختباء" },
+    { text: "يحب أكل الفراولة والبطيخ والمانجو بالصيف" },
+    { text: "يعرف أسماء الديناصورات والكواكب بسرعة" },
+    { text: "يطير طائرة ورقية في الحديقة ببراعة" },
+    { text: "يحب السباحة والقفز في المسبح" },
+    { text: "يكتب واجباته بسرعة عشان يلحق وقت اللعب" },
+    { text: "يخترع ألعاباً جديدة ومضحكة كل يوم" },
+    { text: "يحب التصوير بحركات مرحة ومضحكة" },
+    { text: "ينفخ أكبر فقاعات صابون في الحديقة" },
+    { text: "يحب الفشار بالكراميل أكثر من المملح" },
+    { text: "يقلّد صوت القطار والسيارة السريعة بإتقان" },
+    { text: "يساعد في ترتيب الطاولة بعد الأكل بنشاط" },
+    { text: "يحب ركوب الدراجة الهوائية في المساء" },
+    { text: "يضحك من قلبه لما يلعب ألعاب التحدي" },
+  ]
+);
+
+const KIDS_WYR_EXTRA = buildDilemmaClusters("k_wyr", [
+  {
+    items: [
+      "تزور حديقة ديناصورات لطيفة وتلتقط معها صور",
+      "تسافر بغواصة شفافة وتشاهد الحيتان والشعب المرجانية",
+      "تطير بمنطاد ملون فوق الجبال والغيوم",
+      "تزور مصنع ألعاب وشوكولاتة عملاق",
+      "تقضي يوماً كاملاً في مخيم فضائي مع رواد الفضاء",
+    ],
+  },
+  {
+    items: [
+      "يكون عندك بطة صغيرة ذكية تلعب معك كل يوم",
+      "يكون عندك قطة بيضاء لطيفة تحب اللعب بالكرة",
+      "يكون عندك ببغاء ملون يكرر كلامك ويضحّكك",
+      "يكون عندك أرنب صغير سريع يقفز بالحديقة",
+    ],
+  },
+  {
+    items: [
+      "تكون بطلاً خارقاً يتحكم بالثلج والشتاء",
+      "تكون بطلاً خارقاً يركض بسرعة الصاروخ",
+      "تكون بطلاً خارقاً يطير فوق قوس قزح",
+      "تكون بطلاً خارقاً يبني قلاعاً بلمسة يد",
+    ],
+  },
+]);
+
+const KIDS_TRUTH_EXTRA = buildTextVariations("k_tr", [
+  {
+    build: (s) => `لو تقدر تخترع شي عجيب يخص «${s}»، وش بيكون؟`,
+    slots: [
+      "الألعاب والمكعبات",
+      "المدرسة والشنطة المدرسية",
+      "غرفتك السعيدة",
+      "الحديقة والملاهي",
+      "الرحلات والسيارات الطائرة",
+      "الحلويات والآيس كريم",
+    ],
+  },
+  {
+    build: (s) => `وش أحلى شي تتذكره عن «${s}»؟`,
+    slots: [
+      "أحلى رحلة رحتها مع العائلة",
+      "أفضل يوم في الإجازة الصيفية",
+      "أكثر لعبة ضحكت فيها كثير",
+      "أجمل رسمة رسمتها بيدك",
+      "أحلى حفلة نجاح أو عيد",
+    ],
+  },
+  {
+    build: (s) => `لو صرت بطل قصة كرتونية في عالم «${s}»، وش بيكون اسمك؟`,
+    slots: [
+      "الفضاء والنجوم",
+      "البحار والكنوز",
+      "الغابة والحيوانات اللطيفة",
+      "الروبوتات الذكية",
+      "الرياضة وكرة القدم",
+    ],
+  },
+]);
+
+const KIDS_DARE_EXTRA = buildTextVariations("k_dr", [
+  {
+    build: (s) => `تحدي الأبطال في 10 ثوانٍ: ${s} بسرعة وابتسامة!`,
+    slots: [
+      "اذكر 4 حيوانات تعيش في البحر",
+      "اذكر 4 أشياء لونها أخضر",
+      "اذكر 4 أشياء نراها في السماء",
+      "عدّ من 1 إلى 15 بأسرع ما تقدر",
+      "اذكر 4 ألعاب تحبها في الحديقة",
+      "اذكر 3 أشياء تبدأ بحرف «الميم»",
+    ],
+  },
+  {
+    build: (s) => `تحدي التمثيل المرح: ${s} وخلّ الطرف الثاني يصفّق لك!`,
+    slots: [
+      "مثّل إنك روبوت يمشي ويتكلم بصوت آلي لمدة 10 ثوانٍ",
+      "قلد مشية الفيل الكبير مع حركة الخرطوم بمرح",
+      "مثّل إنك قائد طائرة يعلن إقلاع الرحلة إلى القمر",
+      "قف على قدم واحدة مثل طائر الفلامنجو لمدة 8 ثوانٍ",
+      "مثّل إنك تصطاد سمكة عملاقة بالسنارة وتسحبها",
+    ],
+  },
+]);
+
+const KIDS_MIND_MELD_EXTRA = buildTextVariations("k_mm", [
+  {
+    build: (s) => `بسرعة! وش أول شي يخطر ببالنا لما نسمع: «${s}»؟`,
+    slots: [
+      "حيوان يعيش في الغابة",
+      "فاكهة لونها أحمر",
+      "شي نشوفه في السماء بالليل",
+      "لعبة حلوة في الحديقة",
+      "لون يفرّحنا دايماً",
+      "حلى لذيذ ناكله بالعيد",
+      "وسيلة مواصلات سريعة",
+      "شي لازم ناخذه معنا للشاطئ",
+      "أجمل حيوان أليف بالبيت",
+      "أحلى نشاط نسويه يوم الجمعة",
+    ],
+  },
+  {
+    build: (s) => `لو بنختار اسم واحد رهيب لـ «${s}»، وش بيكون؟`,
+    slots: [
+      "فريقنا السعيد في الألعاب",
+      "صاروخ فضائي بنسافر فيه",
+      "روبوت ذكي يساعدنا",
+      "مدينة ألعاب جديدة",
+      "دبدوب ملون كبير",
+    ],
+  },
+]);
+
+/* =========================================================
    Assembled Full Indexed Pools (Cached per Section)
    ========================================================= */
 
@@ -814,6 +966,7 @@ const WHO_IS_MORE_POOLS: Record<SectionId, IndexedQuestion[]> = {
   ],
   boys: [...attachBaseIds("b_wim", BOYS_WHO_IS_MORE), ...BOYS_WIM_EXTRA],
   girls: [...attachBaseIds("g_wim", GIRLS_WHO_IS_MORE), ...GIRLS_WIM_EXTRA],
+  kids: [...attachBaseIds("k_wim", KIDS_WHO_IS_MORE), ...KIDS_WIM_EXTRA],
 };
 
 const WOULD_YOU_RATHER_POOLS: Record<SectionId, IndexedDilemma[]> = {
@@ -829,18 +982,24 @@ const WOULD_YOU_RATHER_POOLS: Record<SectionId, IndexedDilemma[]> = {
     ...attachDilemmaIds("g_wyr", GIRLS_WOULD_YOU_RATHER),
     ...GIRLS_WYR_EXTRA,
   ],
+  kids: [
+    ...attachDilemmaIds("k_wyr", KIDS_WOULD_YOU_RATHER),
+    ...KIDS_WYR_EXTRA,
+  ],
 };
 
 const TRUTH_POOLS: Record<SectionId, IndexedQuestion[]> = {
   couples: [...attachBaseIds("c_tr", TRUTH_ITEMS), ...COUPLES_TRUTH_EXTRA],
   boys: [...attachBaseIds("b_tr", BOYS_TRUTH), ...BOYS_TRUTH_EXTRA],
   girls: [...attachBaseIds("g_tr", GIRLS_TRUTH), ...GIRLS_TRUTH_EXTRA],
+  kids: [...attachBaseIds("k_tr", KIDS_TRUTH), ...KIDS_TRUTH_EXTRA],
 };
 
 const DARE_POOLS: Record<SectionId, IndexedQuestion[]> = {
   couples: [...attachBaseIds("c_dr", DARE_ITEMS), ...COUPLES_DARE_EXTRA],
   boys: [...attachBaseIds("b_dr", BOYS_DARE), ...BOYS_DARE_EXTRA],
   girls: [...attachBaseIds("g_dr", GIRLS_DARE), ...GIRLS_DARE_EXTRA],
+  kids: [...attachBaseIds("k_dr", KIDS_DARE), ...KIDS_DARE_EXTRA],
 };
 
 const MIND_MELD_POOLS: Record<SectionId, IndexedQuestion[]> = {
@@ -850,6 +1009,7 @@ const MIND_MELD_POOLS: Record<SectionId, IndexedQuestion[]> = {
   ],
   boys: [...attachBaseIds("b_mm", BOYS_MIND_MELD), ...BOYS_MIND_MELD_EXTRA],
   girls: [...attachBaseIds("g_mm", GIRLS_MIND_MELD), ...GIRLS_MIND_MELD_EXTRA],
+  kids: [...attachBaseIds("k_mm", KIDS_MIND_MELD), ...KIDS_MIND_MELD_EXTRA],
 };
 
 export function getWhoIsMorePool(section: SectionId): IndexedQuestion[] {

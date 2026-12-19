@@ -212,7 +212,7 @@ function LogoMarkSvg({
 
         {/* Section-Adaptive Accent Dot under Question Mark */}
         {section === "boys" ? (
-          /* Sharp Youth Lightning / Diamond Spark for Boys */
+          /* Sharp Youth Lightning Spark for Boys */
           <polygon
             points="58,77 48,89 55,89 53,99 64,86 57,86"
             style={{ fill: "var(--th-logo-accent)" }}
@@ -228,6 +228,12 @@ function LogoMarkSvg({
             <circle cx="58.7" cy="87.5" r="1.1" fill="#FFFFFF" />
             <circle cx="56" cy="90.6" r="1.2" style={{ fill: "var(--th-logo-p1)" }} />
           </g>
+        ) : section === "kids" ? (
+          /* Joyful Sunny Star Dot for Kids */
+          <polygon
+            points="56,77 59.2,83.8 66.6,84.8 61.2,89.8 62.6,97.2 56,93.6 49.4,97.2 50.8,89.8 45.4,84.8 52.8,83.8"
+            style={{ fill: "var(--th-logo-accent)" }}
+          />
         ) : (
           /* Oud Crimson Romantic Heart Dot for Couples */
           <path

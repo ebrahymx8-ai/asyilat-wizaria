@@ -1,4 +1,4 @@
-export type SectionId = "couples" | "boys" | "girls";
+export type SectionId = "couples" | "boys" | "girls" | "kids";
 
 export interface SectionMeta {
   id: SectionId;
@@ -11,6 +11,7 @@ export interface SectionMeta {
   swatchSecondary: string;
   swatchBg: string;
   isDark: boolean;
+  allowSpicy: boolean;
 }
 
 export const DEFAULT_SECTION: SectionId = "couples";
@@ -22,12 +23,13 @@ export const SECTIONS: SectionMeta[] = [
     label: "قسم الكبلز",
     shortLabel: "كبلز",
     tagline: "أحمر عودي • أجواء ثنائية رومانسية وجريئة",
-    description: "أسئلة وتحديات ثنائية للمرتبطين بأجواء دافئة ومحرجة",
+    description: "أسئلة وتحديات ثنائية للمرتبطين بأجواء دافئة وممتعة",
     emoji: "❤️",
     swatchPrimary: "#BE123C",
     swatchSecondary: "#FCD34D",
     swatchBg: "#18070C",
     isDark: true,
+    allowSpicy: true,
   },
   {
     id: "boys",
@@ -40,23 +42,43 @@ export const SECTIONS: SectionMeta[] = [
     swatchSecondary: "#0284C7",
     swatchBg: "#F2F7FF",
     isDark: false,
+    allowSpicy: true,
   },
   {
     id: "girls",
     label: "قسم البنات",
     shortLabel: "بنات",
     tagline: "وردي ناعم • دباديب، ذوق، صداقات وسوالف",
-    description: "أسئلة وتحديات بناتية لطيفة وجريئة بين الصديقات",
+    description: "أسئلة وتحديات بناتية لطيفة وممتعة بين الصديقات",
     emoji: "🧸",
     swatchPrimary: "#DB2777",
     swatchSecondary: "#F472B6",
     swatchBg: "#FFF5FA",
     isDark: false,
+    allowSpicy: true,
+  },
+  {
+    id: "kids",
+    label: "قسم الأطفال",
+    shortLabel: "أطفال",
+    tagline: "ألوان مرحة • أسئلة وتحديات آمنة ومسلّية",
+    description: "مغامرات وأسئلة وتحديات مرحة وآمنة تماماً للأطفال",
+    emoji: "🎈",
+    swatchPrimary: "#0EA5E9",
+    swatchSecondary: "#F59E0B",
+    swatchBg: "#F8FCFF",
+    isDark: false,
+    allowSpicy: false,
   },
 ];
 
 export function isValidSection(value: unknown): value is SectionId {
-  return value === "couples" || value === "boys" || value === "girls";
+  return (
+    value === "couples" ||
+    value === "boys" ||
+    value === "girls" ||
+    value === "kids"
+  );
 }
 
 /**
@@ -71,6 +93,10 @@ export function resolveRoomSection(
 
 export function getSectionMeta(section: SectionId): SectionMeta {
   return SECTIONS.find((s) => s.id === section) ?? SECTIONS[0];
+}
+
+export function isSpicyAllowedForSection(section: SectionId): boolean {
+  return getSectionMeta(section).allowSpicy;
 }
 
 export function loadStoredSection(): SectionId {

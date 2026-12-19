@@ -36,7 +36,7 @@ export function SectionSwitcher({
   if (compact) {
     return (
       <div
-        className="grid grid-cols-3 gap-1 rounded-2xl border border-[var(--th-border)] bg-[var(--th-surface-alt)] p-1"
+        className="grid grid-cols-4 gap-1 rounded-2xl border border-[var(--th-border)] bg-[var(--th-surface-alt)] p-1"
         role="radiogroup"
         aria-label="اختيار قسم الغرفة"
       >
@@ -50,7 +50,7 @@ export function SectionSwitcher({
               aria-checked={isActive}
               disabled={disabled}
               onClick={() => onChange(item.id)}
-              className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 py-1 text-[11px] font-black transition-all active:scale-95 disabled:opacity-60 ${
+              className={`inline-flex items-center justify-center gap-0.5 rounded-xl px-1.5 py-1 text-[10px] font-black transition-all active:scale-95 disabled:opacity-60 ${
                 isActive
                   ? "bg-[var(--th-p1)] text-[var(--th-p1-on)] glow-pink"
                   : "text-[var(--th-text-secondary)] hover:bg-[var(--th-surface-muted)] hover:text-[var(--th-text)]"
@@ -65,7 +65,7 @@ export function SectionSwitcher({
     );
   }
 
-  // Prominent 3-Card Section Picker for Home Page (/)
+  // Prominent 4-Card Section Picker for Home Page (/)
   return (
     <div className="space-y-2" role="radiogroup" aria-label="اختر قسم اللعب">
       <div className="flex items-center justify-between px-1">
@@ -78,7 +78,7 @@ export function SectionSwitcher({
         </span>
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {SECTIONS.map((item) => {
           const isActive = item.id === value;
           return (
@@ -89,7 +89,7 @@ export function SectionSwitcher({
               aria-checked={isActive}
               disabled={disabled}
               onClick={() => onChange(item.id)}
-              className={`relative flex flex-col items-center rounded-2xl border-2 px-2 py-3 text-center transition-all active:scale-95 disabled:opacity-60 ${
+              className={`relative flex flex-col items-center rounded-2xl border-2 px-2 py-2.5 text-center transition-all active:scale-95 disabled:opacity-60 ${
                 isActive
                   ? "border-[var(--th-p1)] bg-[var(--th-p1-soft)] glow-pink"
                   : "border-[var(--th-border-subtle)] bg-[var(--th-surface)] hover:border-[var(--th-p1-border)]"
@@ -111,7 +111,7 @@ export function SectionSwitcher({
                 {item.emoji}
               </span>
 
-              <span className="mt-2 text-xs font-black text-[var(--th-text)]">
+              <span className="mt-1.5 text-xs font-black text-[var(--th-text)]">
                 {item.shortLabel}
               </span>
               <span className="mt-0.5 text-[10px] font-bold leading-tight text-[var(--th-text-muted)]">
@@ -119,7 +119,9 @@ export function SectionSwitcher({
                   ? "أحمر عودي"
                   : item.id === "boys"
                   ? "أزرق شبابي"
-                  : "وردي دباديب"}
+                  : item.id === "girls"
+                  ? "وردي دباديب"
+                  : "ألوان مرحة"}
               </span>
             </button>
           );

@@ -19,7 +19,11 @@ import {
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
 import { SectionSwitcher } from "@/components/SectionSwitcher";
-import { resolveRoomSection, type SectionId } from "@/lib/sections";
+import {
+  isSpicyAllowedForSection,
+  resolveRoomSection,
+  type SectionId,
+} from "@/lib/sections";
 import type { UiCallState } from "@/hooks/useMediaCall";
 import type { CallType, PlayerDoc, PlayerKey, RoomDoc } from "@/lib/types";
 
@@ -95,7 +99,8 @@ export function RoomHeader({
   const hostDisplayName = players.p1?.name || room.hostName || "المضيف";
   const guestDisplayName = players.p2?.name || "بانتظار الضيف...";
   const activeSection: SectionId = resolveRoomSection(room);
-  const spicyActive = Boolean(room.spicyMode);
+  const allowSpicy = isSpicyAllowedForSection(activeSection);
+  const spicyActive = allowSpicy && Boolean(room.spicyMode);
 
   const hostOnline = isPlayerOnline(players.p1, myKey === "p1", nowMs);
   const guestOnline = isPlayerOnline(players.p2, myKey === "p2", nowMs);
@@ -388,56 +393,58 @@ export function RoomHeader({
           </div>
         </div>
 
-        {/* Spicy Questions Pack Toggle */}
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--th-text-muted)]">
-            <Flame className="h-3.5 w-3.5 text-[var(--th-p1)]" />
-            <span>حزمة «محرج جداً»</span>
-          </span>
-
-          {isHost && onToggleSpicy ? (
-            <button
-              type="button"
-              disabled={spicyBusy}
-              onClick={() => onToggleSpicy(!spicyActive)}
-              aria-pressed={spicyActive}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-black transition active:scale-95 disabled:opacity-60 ${
-                spicyActive
-                  ? "border-[var(--th-p1)] bg-[var(--th-p1)] text-[var(--th-p1-on)] glow-pink"
-                  : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text-secondary)] hover:border-[var(--th-p1-border)] hover:text-[var(--th-text)]"
-              }`}
-            >
-              {spicyActive ? (
-                <>
-                  <Flame className="h-3.5 w-3.5" />
-                  <span>مفعّلة (جريء) • إيقاف</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--th-p2-text)]" />
-                  <span>عادي • تفعيل محرج جداً</span>
-                </>
-              )}
-            </button>
-          ) : (
-            <span
-              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-black ${
-                spicyActive
-                  ? "border-[var(--th-p1)] bg-[var(--th-p1-soft)] text-[var(--th-p1-text)]"
-                  : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text-muted)]"
-              }`}
-            >
-              {spicyActive ? (
-                <>
-                  <Flame className="h-3 w-3" />
-                  <span>محرج جداً مفعّل</span>
-                </>
-              ) : (
-                <span>المستوى العادي</span>
-              )}
+        {/* Spicy Questions Pack Toggle (strictly hidden in Kids section) */}
+        {allowSpicy && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--th-text-muted)]">
+              <Flame className="h-3.5 w-3.5 text-[var(--th-p1)]" />
+              <span>حزمة «محرج جداً»</span>
             </span>
-          )}
-        </div>
+
+            {isHost && onToggleSpicy ? (
+              <button
+                type="button"
+                disabled={spicyBusy}
+                onClick={() => onToggleSpicy(!spicyActive)}
+                aria-pressed={spicyActive}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-black transition active:scale-95 disabled:opacity-60 ${
+                  spicyActive
+                    ? "border-[var(--th-p1)] bg-[var(--th-p1)] text-[var(--th-p1-on)] glow-pink"
+                    : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text-secondary)] hover:border-[var(--th-p1-border)] hover:text-[var(--th-text)]"
+                }`}
+              >
+                {spicyActive ? (
+                  <>
+                    <Flame className="h-3.5 w-3.5" />
+                    <span>مفعّلة (جريء) • إيقاف</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-3.5 w-3.5 text-[var(--th-p2-text)]" />
+                    <span>عادي • تفعيل محرج جداً</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-black ${
+                  spicyActive
+                    ? "border-[var(--th-p1)] bg-[var(--th-p1-soft)] text-[var(--th-p1-text)]"
+                    : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text-muted)]"
+                }`}
+              >
+                {spicyActive ? (
+                  <>
+                    <Flame className="h-3 w-3" />
+                    <span>محرج جداً مفعّل</span>
+                  </>
+                ) : (
+                  <span>المستوى العادي</span>
+                )}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </header>
   );

@@ -230,6 +230,82 @@
   --th-bg-size: 100% 100%, 100% 100%, 100% 100%, 120px 120px;
 }
 
+/* =========================================================
+   Section 4: Kids (قسم الأطفال)
+   ألوان منوعة ومرحة مع نمط SVG خفيف (نجوم، سحب، بالونات، مكعبات، قوس قزح)
+   ========================================================= */
+[data-section="kids"] {
+  color-scheme: light;
+
+  --th-bg: #f8fcff;
+  --th-surface: rgba(255, 255, 255, 0.94);
+  --th-surface-solid: #ffffff;
+  --th-surface-alt: #f0f9ff;
+  --th-surface-muted: #e0f2fe;
+
+  --th-border: rgba(14, 165, 233, 0.3);
+  --th-border-subtle: rgba(14, 165, 233, 0.2);
+
+  --th-text: #14213d;
+  --th-text-secondary: #334e68;
+  --th-text-muted: #526d8a;
+  --th-placeholder: #7c95b0;
+
+  /* Host (p1) - Joyful Sky Blue */
+  --th-p1: #0284c7;
+  --th-p1-strong: #0369a1;
+  --th-p1-soft: #e0f2fe;
+  --th-p1-soft-strong: #bae6fd;
+  --th-p1-border: #38bdf8;
+  --th-p1-text: #0369a1;
+  --th-p1-banner-text: #0c4a6e;
+  --th-p1-on: #ffffff;
+
+  /* Guest (p2) - Playful Warm Coral */
+  --th-p2: #f43f5e;
+  --th-p2-strong: #e11d48;
+  --th-p2-soft: #ffe4e6;
+  --th-p2-soft-strong: #fecdd3;
+  --th-p2-border: #fb7185;
+  --th-p2-text: #be123c;
+  --th-p2-banner-text: #881337;
+  --th-p2-on: #ffffff;
+
+  /* Scores / Counters / Room Code - Sunny Warm Amber & Mint Accent */
+  --th-accent: #d97706;
+  --th-accent-soft: #fef3c7;
+  --th-accent-border: #f59e0b;
+  --th-accent-text: #92400e;
+  --th-accent-on: #ffffff;
+
+  /* Logo palette */
+  --th-logo-fill: #ffffff;
+  --th-logo-back-fill: #fef3c7;
+  --th-logo-p1: #0ea5e9;
+  --th-logo-p2: #fb7185;
+  --th-logo-accent: #f59e0b;
+  --th-logo-q-1: #0284c7;
+  --th-logo-q-2: #10b981;
+
+  /* Shadows & Frosted Readability */
+  --th-card-shadow: 0 10px 28px rgba(14, 165, 233, 0.11), 0 2px 8px rgba(20, 33, 61, 0.05);
+  --th-glow-p1: 0 8px 20px rgba(2, 132, 199, 0.24);
+  --th-glow-p2: 0 8px 20px rgba(244, 63, 94, 0.22);
+  --th-glow-accent: 0 8px 20px rgba(245, 158, 11, 0.22);
+  --th-text-glow-p1: none;
+  --th-text-glow-p2: none;
+  --th-text-glow-accent: none;
+
+  /* Multicolor Playful Kids Repeating SVG Wallpaper (8%–13% opacity: stars, clouds, balloons, blocks, soft rainbow) */
+  --th-bg-pattern:
+    radial-gradient(circle at 12% 10%, rgba(56, 189, 248, 0.16), transparent 40%),
+    radial-gradient(circle at 88% 14%, rgba(251, 113, 133, 0.14), transparent 40%),
+    radial-gradient(circle at 18% 88%, rgba(52, 211, 153, 0.14), transparent 42%),
+    radial-gradient(circle at 86% 88%, rgba(167, 139, 250, 0.15), transparent 42%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='168' height='168' viewBox='0 0 168 168'%3E%3Cg fill='none'%3E%3C!-- Fluffy Sky Cloud --%3E%3Cpath d='M22 36 H46 C50 36 53 33 53 29.5 C53 26.2 50.5 23.5 47.2 23.2 C46.2 18.6 42.1 15.2 37.2 15.2 C32.8 15.2 29 18 27.6 22 C24 22.4 21 25.4 21 29.2 C21 33 23.8 36 27 36 Z' fill='%2338BDF8' fill-opacity='0.13'/%3E%3C!-- Sunny Star --%3E%3Cpolygon points='118,16 121.5,23.5 129.8,24.5 123.6,30.2 125.2,38.4 118,34.4 110.8,38.4 112.4,30.2 106.2,24.5 114.5,23.5' fill='%23F59E0B' fill-opacity='0.13'/%3E%3C!-- Soft Mini Rainbow --%3E%3Cg opacity='0.12' stroke-width='3.2' stroke-linecap='round'%3E%3Cpath d='M92 92 A22 22 0 0 1 136 92' stroke='%23FB7185'/%3E%3Cpath d='M97 92 A17 17 0 0 1 131 92' stroke='%23FBBF24'/%3E%3Cpath d='M102 92 A12 12 0 0 1 126 92' stroke='%2334D399'/%3E%3Cpath d='M107 92 A7 7 0 0 1 121 92' stroke='%2338BDF8'/%3E%3C/g%3E%3C!-- Coral Balloon --%3E%3Cg opacity='0.13'%3E%3Cellipse cx='34' cy='96' rx='10' ry='12.5' fill='%23FB7185'/%3E%3Cpath d='M34 109 Q31 116 35 122' stroke='%23FB7185' stroke-width='1.8' stroke-linecap='round'/%3E%3C/g%3E%3C!-- Mint & Lavender Play Blocks --%3E%3Cg opacity='0.12'%3E%3Crect x='116' y='124' width='18' height='18' rx='4' fill='%2334D399'/%3E%3Crect x='136' y='128' width='16' height='16' rx='4' fill='%23A78BFA'/%3E%3Crect x='125' y='107' width='16' height='16' rx='4' fill='%23FBBF24'/%3E%3C/g%3E%3C!-- Small Lavender Star & Mint Balloon --%3E%3Cpolygon points='74,56 76.2,61 81.6,61.6 77.5,65.3 78.6,70.6 74,68 69.4,70.6 70.5,65.3 66.4,61.6 71.8,61' fill='%23A78BFA' fill-opacity='0.12'/%3E%3Cellipse cx='64' cy='140' rx='8.5' ry='10.5' fill='%2334D399' fill-opacity='0.12'/%3E%3Cpath d='M64 151 Q66 156 63 161' stroke='%2334D399' stroke-opacity='0.12' stroke-width='1.6' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E");
+  --th-bg-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 168px 168px;
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;

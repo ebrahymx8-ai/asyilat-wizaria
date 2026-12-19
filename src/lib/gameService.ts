@@ -29,6 +29,7 @@ import {
 } from "./questionEngine";
 import {
   DEFAULT_SECTION,
+  isSpicyAllowedForSection,
   resolveRoomSection,
   type SectionId,
 } from "./sections";
@@ -504,7 +505,8 @@ export async function selectGameMode(
     if (!snap.exists()) return;
     const room = snap.data() as RoomDoc;
     const section = resolveRoomSection(room);
-    const spicyMode = Boolean(room.spicyMode);
+    const spicyMode =
+      isSpicyAllowedForSection(section) && Boolean(room.spicyMode);
     const { gameState, currentTurn } = buildInitialGameState(
       mode,
       undefined,
@@ -541,7 +543,8 @@ export async function updateRoomSection(
     const snap = await tx.get(roomRef);
     if (!snap.exists()) return;
     const room = snap.data() as RoomDoc;
-    const spicyMode = Boolean(room.spicyMode);
+    const spicyMode =
+      isSpicyAllowedForSection(nextSection) && Boolean(room.spicyMode);
 
     if (
       room.mode === "who_is_more" ||
@@ -558,6 +561,7 @@ export async function updateRoomSection(
       );
       tx.update(roomRef, {
         section: nextSection,
+        spicyMode,
         gameState,
         roundTimer:
           room.mode === "truth_dare"
@@ -573,6 +577,7 @@ export async function updateRoomSection(
 
     tx.update(roomRef, {
       section: nextSection,
+      spicyMode,
       updatedAt: serverTimestamp(),
     });
   });
@@ -590,6 +595,15 @@ export async function toggleRoomSpicyMode(
     if (!snap.exists()) return;
     const room = snap.data() as RoomDoc;
     const section = resolveRoomSection(room);
+
+    // Kids section strictly disallows spicy mode
+    if (!isSpicyAllowedForSection(section)) {
+      tx.update(roomRef, {
+        spicyMode: false,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
 
     if (room.mode === "who_is_more") {
       const pool = getWhoIsMorePool(section);
@@ -808,7 +822,7 @@ export async function resetCurrentRound(
     currentRoom.mode,
     undefined,
     undefined,
-    Boolean(currentRoom.spicyMode),
+    isSpicyAllowedForSection(section) && Boolean(currentRoom.spicyMode),
     section
   );
   await updateDoc(roomRef, {
@@ -834,7 +848,8 @@ export async function skipCurrentQuestionAsHost(
     if (!snap.exists()) return;
     const room = snap.data() as RoomDoc;
     const section = resolveRoomSection(room);
-    const spicyMode = Boolean(room.spicyMode);
+    const spicyMode =
+      isSpicyAllowedForSection(section) && Boolean(room.spicyMode);
 
     if (room.mode === "who_is_more") {
       const pool = getWhoIsMorePool(section);
@@ -1204,7 +1219,8 @@ export async function drawTruthOrDareCard(
 
     const section = resolveRoomSection(room);
     const state = room.gameState as TruthDareState;
-    const spicyMode = Boolean(room.spicyMode);
+    const spicyMode =
+      isSpicyAllowedForSection(section) && Boolean(room.spicyMode);
     const nextTimer = refreshTimerIfActive(room.roundTimer);
     const pool =
       cardType === "truth" ? getTruthPool(section) : getDarePool(section);
@@ -1257,7 +1273,7 @@ export async function skipTruthOrDareCard(
     const draw = drawRandomQuestionId(
       pool,
       state.usedQuestionIds ?? [],
-      Boolean(room.spicyMode),
+      isSpicyAllowedForSection(section) && Boolean(room.spicyMode),
       state.currentQuestionId
     );
 

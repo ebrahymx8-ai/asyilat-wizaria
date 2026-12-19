@@ -13,7 +13,7 @@ import {
   findQuestionById,
   getMindMeldPool,
 } from "@/lib/questionEngine";
-import { resolveRoomSection } from "@/lib/sections";
+import { isSpicyAllowedForSection, resolveRoomSection } from "@/lib/sections";
 import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   awardMindMeldMatch,
@@ -44,7 +44,8 @@ export function MindMeldGame({
   const isHost = myKey === "p1";
   const otherKey: PlayerKey = myKey === "p1" ? "p2" : "p1";
 
-  const pool = getMindMeldPool(resolveRoomSection(room));
+  const section = resolveRoomSection(room);
+  const pool = getMindMeldPool(section);
   const legacyIdx =
     state?.order && typeof state?.step === "number"
       ? state.order[state.step % state.order.length]
@@ -55,7 +56,8 @@ export function MindMeldGame({
     legacyIdx
   );
   const questionText = questionItem.text;
-  const isSpicy = Boolean(questionItem.spicy);
+  const isSpicy =
+    isSpicyAllowedForSection(section) && Boolean(questionItem.spicy);
   const cycleNotice = state?.cycleNotice ?? null;
 
   const myAnswer = state?.answers?.[myKey] ?? null;

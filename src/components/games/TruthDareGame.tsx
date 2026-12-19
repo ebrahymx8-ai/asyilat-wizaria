@@ -16,7 +16,7 @@ import {
   getDarePool,
   getTruthPool,
 } from "@/lib/questionEngine";
-import { resolveRoomSection } from "@/lib/sections";
+import { isSpicyAllowedForSection, resolveRoomSection } from "@/lib/sections";
 import {
   completeTruthOrDareCard,
   drawTruthOrDareCard,
@@ -66,7 +66,8 @@ export function TruthDareGame({
       ? findQuestionById(darePool, state.currentQuestionId, state.cardIndex)
       : null;
   const cardText = activeItem?.text ?? null;
-  const isSpicy = Boolean(activeItem?.spicy);
+  const isSpicy =
+    isSpicyAllowedForSection(section) && Boolean(activeItem?.spicy);
   const cycleNotice = state?.cycleNotice ?? null;
 
   async function handleDraw(type: "truth" | "dare") {

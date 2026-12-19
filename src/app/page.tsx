@@ -166,7 +166,9 @@ export default function HomePage() {
                 بصفتك <strong className="font-black text-[var(--th-p1-text)]">المضيف (P1)</strong>،
                 ستُفتح الغرفة على{" "}
                 <strong className="font-black">{sectionMeta.label} {sectionMeta.emoji}</strong>{" "}
-                وتقدر تبدّل القسم أو تفعّل الأسئلة المحرجة وتدير الجولات لحظياً.
+                {section === "kids"
+                  ? "بأسئلة آمنة وممتعة، وتقدر تبدّل الألعاب وتدير الجولات لحظياً."
+                  : "وتقدر تبدّل القسم وتدير الألعاب والجولات لحظياً."}
               </div>
 
               <div>
@@ -187,6 +189,8 @@ export default function HomePage() {
                       ? "مثال: خالد أو فيصل"
                       : section === "girls"
                       ? "مثال: ريم أو سارة"
+                      : section === "kids"
+                      ? "مثال: عمر أو ليان"
                       : "مثال: سارة أو أحمد"
                   }
                   autoComplete="name"
@@ -337,7 +341,7 @@ export default function HomePage() {
       </div>
 
       <footer className="mt-8 pb-2 text-center text-[11px] text-[var(--th-text-muted)]">
-        أسئلة وزارية • كبلز • أولاد • بنات • اتصال لحظي عبر Firestore
+        أسئلة وزارية • كبلز • أولاد • بنات • أطفال • اتصال لحظي عبر Firestore
       </footer>
     </main>
   );

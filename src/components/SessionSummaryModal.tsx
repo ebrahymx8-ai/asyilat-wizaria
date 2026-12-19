@@ -86,6 +86,18 @@ const CANVAS_PALETTES: Record<SectionId, CanvasThemeColors> = {
     accent: "#BE185D",
     accentSoft: "#FCE7F3",
   },
+  kids: {
+    bg: "#F8FCFF",
+    card: "#FFFFFF",
+    cardAlt: "#F0F9FF",
+    border: "#38BDF8",
+    text: "#14213D",
+    muted: "#334E68",
+    p1: "#0284C7",
+    p2: "#F43F5E",
+    accent: "#D97706",
+    accentSoft: "#FEF3C7",
+  },
 };
 
 function drawRoundedRect(

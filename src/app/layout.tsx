@@ -44,7 +44,7 @@ const sectionInitScript = `
 (function() {
   try {
     var s = localStorage.getItem('asyilat_wizaria_section');
-    if (s === 'couples' || s === 'boys' || s === 'girls') {
+    if (s === 'couples' || s === 'boys' || s === 'girls' || s === 'kids') {
       document.documentElement.setAttribute('data-section', s);
       document.documentElement.classList.toggle('dark', s === 'couples');
     } else {

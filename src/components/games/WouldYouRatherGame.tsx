@@ -12,7 +12,7 @@ import {
   findDilemmaById,
   getWouldYouRatherPool,
 } from "@/lib/questionEngine";
-import { resolveRoomSection } from "@/lib/sections";
+import { isSpicyAllowedForSection, resolveRoomSection } from "@/lib/sections";
 import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   nextWouldYouRatherQuestion,
@@ -40,13 +40,14 @@ export function WouldYouRatherGame({
   const isHost = myKey === "p1";
   const otherKey: PlayerKey = myKey === "p1" ? "p2" : "p1";
 
-  const pool = getWouldYouRatherPool(resolveRoomSection(room));
+  const section = resolveRoomSection(room);
+  const pool = getWouldYouRatherPool(section);
   const legacyIdx =
     state?.order && typeof state?.step === "number"
       ? state.order[state.step % state.order.length]
       : null;
   const item = findDilemmaById(pool, state?.currentQuestionId, legacyIdx);
-  const isSpicy = Boolean(item.spicy);
+  const isSpicy = isSpicyAllowedForSection(section) && Boolean(item.spicy);
   const cycleNotice = state?.cycleNotice ?? null;
 
   const myAnswer = state?.answers?.[myKey] ?? null;

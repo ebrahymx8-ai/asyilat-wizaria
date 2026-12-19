@@ -1,6 +1,13 @@
 import type { GameMode } from "./types";
 import type { SectionId } from "./sections";
 import {
+  KIDS_DARE,
+  KIDS_MIND_MELD,
+  KIDS_TRUTH,
+  KIDS_WHO_IS_MORE,
+  KIDS_WOULD_YOU_RATHER,
+} from "./kidsData";
+import {
   BOYS_DARE,
   BOYS_MIND_MELD,
   BOYS_TRUTH,
@@ -61,7 +68,7 @@ export const GAMES_CATALOG: GameMeta[] = [
   {
     id: "truth_dare",
     title: "صراحة أو تحدٍ",
-    subtitle: "بطاقات خفيفة وجريئة مع رصيد تخطي محدود",
+    subtitle: "بطاقات ممتعة وخفيفة مع رصيد تخطي محدود",
     tag: "سحب بطاقات",
     accent: "pink",
     emoji: "🔥",
@@ -519,6 +526,7 @@ export const MIND_MELD_QUESTIONS: string[] = MIND_MELD_ITEMS.map((i) => i.text);
 export function getWhoIsMoreItems(section: SectionId): QuestionItem[] {
   if (section === "boys") return BOYS_WHO_IS_MORE;
   if (section === "girls") return GIRLS_WHO_IS_MORE;
+  if (section === "kids") return KIDS_WHO_IS_MORE;
   return WHO_IS_MORE_ITEMS;
 }
 
@@ -527,24 +535,28 @@ export function getWouldYouRatherItems(
 ): WouldYouRatherItem[] {
   if (section === "boys") return BOYS_WOULD_YOU_RATHER;
   if (section === "girls") return GIRLS_WOULD_YOU_RATHER;
+  if (section === "kids") return KIDS_WOULD_YOU_RATHER;
   return WOULD_YOU_RATHER_ITEMS;
 }
 
 export function getTruthItems(section: SectionId): QuestionItem[] {
   if (section === "boys") return BOYS_TRUTH;
   if (section === "girls") return GIRLS_TRUTH;
+  if (section === "kids") return KIDS_TRUTH;
   return TRUTH_ITEMS;
 }
 
 export function getDareItems(section: SectionId): QuestionItem[] {
   if (section === "boys") return BOYS_DARE;
   if (section === "girls") return GIRLS_DARE;
+  if (section === "kids") return KIDS_DARE;
   return DARE_ITEMS;
 }
 
 export function getMindMeldItems(section: SectionId): QuestionItem[] {
   if (section === "boys") return BOYS_MIND_MELD;
   if (section === "girls") return GIRLS_MIND_MELD;
+  if (section === "kids") return KIDS_MIND_MELD;
   return MIND_MELD_ITEMS;
 }
 
