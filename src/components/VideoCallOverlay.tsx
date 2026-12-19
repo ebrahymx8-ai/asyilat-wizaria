@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  GripHorizontal,
   Loader2,
   Maximize2,
   Mic,
@@ -42,10 +43,93 @@ interface VideoCallOverlayProps {
   onClearError: () => void;
 }
 
+interface CardPosition {
+  x: number;
+  y: number;
+}
+
+const POSITION_STORAGE_KEY = "asyilat_wizaria_video_pos";
+const EDGE_MARGIN = 12;
+const SNAP_THRESHOLD = 36;
+
 function formatDuration(totalSec: number): string {
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function clampToViewport(
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): CardPosition {
+  if (typeof window === "undefined") return { x: EDGE_MARGIN, y: EDGE_MARGIN };
+  const maxX = Math.max(EDGE_MARGIN, window.innerWidth - width - EDGE_MARGIN);
+  const maxY = Math.max(EDGE_MARGIN, window.innerHeight - height - EDGE_MARGIN);
+  return {
+    x: Math.min(Math.max(x, EDGE_MARGIN), maxX),
+    y: Math.min(Math.max(y, EDGE_MARGIN), maxY),
+  };
+}
+
+function snapNearEdges(
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): CardPosition {
+  const clamped = clampToViewport(x, y, width, height);
+  if (typeof window === "undefined") return clamped;
+
+  const maxX = Math.max(EDGE_MARGIN, window.innerWidth - width - EDGE_MARGIN);
+  const maxY = Math.max(EDGE_MARGIN, window.innerHeight - height - EDGE_MARGIN);
+
+  let nextX = clamped.x;
+  let nextY = clamped.y;
+
+  if (Math.abs(nextX - EDGE_MARGIN) <= SNAP_THRESHOLD) {
+    nextX = EDGE_MARGIN;
+  } else if (Math.abs(nextX - maxX) <= SNAP_THRESHOLD) {
+    nextX = maxX;
+  }
+
+  if (Math.abs(nextY - EDGE_MARGIN) <= SNAP_THRESHOLD) {
+    nextY = EDGE_MARGIN;
+  } else if (Math.abs(nextY - maxY) <= SNAP_THRESHOLD) {
+    nextY = maxY;
+  }
+
+  return { x: Math.round(nextX), y: Math.round(nextY) };
+}
+
+function loadSavedPosition(): CardPosition | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(POSITION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CardPosition>;
+    if (
+      typeof parsed.x === "number" &&
+      typeof parsed.y === "number" &&
+      Number.isFinite(parsed.x) &&
+      Number.isFinite(parsed.y)
+    ) {
+      return { x: parsed.x, y: parsed.y };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function savePosition(pos: CardPosition): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify(pos));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function VideoCallOverlay({
@@ -71,9 +155,22 @@ export function VideoCallOverlay({
   onClearError,
 }: VideoCallOverlayProps) {
   const [minimized, setMinimized] = useState(false);
+  const [position, setPosition] = useState<CardPosition | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
+  const positionInitializedRef = useRef(false);
+
+  const dragStateRef = useRef<{
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const isActiveCall =
     callState === "calling" ||
@@ -82,12 +179,59 @@ export function VideoCallOverlay({
   const isVideoActive = isActiveCall && callType === "video";
   const isVoiceActive = isActiveCall && callType === "voice";
 
-  // Reset minimized state when a new call starts
+  // Reset minimized & init flag when call ends
   useEffect(() => {
     if (callState === "idle") {
       setMinimized(false);
+      positionInitializedRef.current = false;
     }
   }, [callState]);
+
+  // Initialize floating video card position from localStorage (or clean bottom-right default)
+  const syncPositionIntoBounds = useCallback(
+    (preferSaved = false) => {
+      if (typeof window === "undefined") return;
+      const el = cardRef.current;
+      const width = el?.offsetWidth || (minimized ? 148 : 272);
+      const height = el?.offsetHeight || (minimized ? 136 : 265);
+
+      setPosition((prev) => {
+        if (preferSaved || !prev) {
+          const saved = loadSavedPosition();
+          if (saved) {
+            return clampToViewport(saved.x, saved.y, width, height);
+          }
+          // Default: bottom-right with safe 12px edge margin
+          return clampToViewport(
+            window.innerWidth - width - EDGE_MARGIN,
+            window.innerHeight - height - EDGE_MARGIN - 4,
+            width,
+            height
+          );
+        }
+        return clampToViewport(prev.x, prev.y, width, height);
+      });
+    },
+    [minimized]
+  );
+
+  useEffect(() => {
+    if (!isVideoActive) return;
+    const shouldLoadSaved = !positionInitializedRef.current;
+    positionInitializedRef.current = true;
+    const raf = window.requestAnimationFrame(() => {
+      syncPositionIntoBounds(shouldLoadSaved);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isVideoActive, minimized, syncPositionIntoBounds]);
+
+  // Keep inside viewport on window resize / mobile orientation change
+  useEffect(() => {
+    if (!isVideoActive) return;
+    const onResize = () => syncPositionIntoBounds(false);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [isVideoActive, syncPositionIntoBounds]);
 
   // Attach remote audio stream for voice-only calls
   useEffect(() => {
@@ -101,7 +245,7 @@ export function VideoCallOverlay({
     }
   }, [isVoiceActive, remoteStream]);
 
-  // Attach remote video+audio stream for video calls (re-attaches cleanly across minimize/expand)
+  // Attach remote video+audio stream for video calls
   useEffect(() => {
     const videoEl = remoteVideoRef.current;
     if (!videoEl) return;
@@ -113,7 +257,7 @@ export function VideoCallOverlay({
     }
   }, [isVideoActive, remoteStream, minimized]);
 
-  // Attach local self-preview stream (always muted locally to prevent echo)
+  // Attach local self-preview stream (muted locally)
   useEffect(() => {
     const videoEl = localVideoRef.current;
     if (!videoEl) return;
@@ -124,6 +268,68 @@ export function VideoCallOverlay({
       videoEl.srcObject = null;
     }
   }, [isVideoActive, minimized, localStream]);
+
+  /* ---------- Pointer Events Dragging (Touch + Mouse) ---------- */
+  function handleDragPointerDown(e: React.PointerEvent<HTMLElement>) {
+    // Never start drag when interacting with internal control buttons
+    if ((e.target as HTMLElement | null)?.closest("button")) {
+      return;
+    }
+    const card = cardRef.current;
+    if (!card) return;
+
+    const rect = card.getBoundingClientRect();
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Fallback if pointer capture isn't supported
+    }
+    setIsDragging(true);
+  }
+
+  function handleDragPointerMove(e: React.PointerEvent<HTMLElement>) {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    const rawX = e.clientX - drag.offsetX;
+    const rawY = e.clientY - drag.offsetY;
+    const nextPos = clampToViewport(rawX, rawY, drag.width, drag.height);
+    setPosition(nextPos);
+  }
+
+  function handleDragPointerEnd(e: React.PointerEvent<HTMLElement>) {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+
+    const rawX = e.clientX - drag.offsetX;
+    const rawY = e.clientY - drag.offsetY;
+    const snapped = snapNearEdges(rawX, rawY, drag.width, drag.height);
+
+    dragStateRef.current = null;
+    setIsDragging(false);
+    setPosition(snapped);
+    savePosition(snapped);
+  }
+
+  function stopButtonPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
+    e.stopPropagation();
+  }
 
   const hasRemoteVideoTrack = Boolean(
     remoteStream && remoteStream.getVideoTracks().length > 0
@@ -152,7 +358,7 @@ export function VideoCallOverlay({
         </div>
       )}
 
-      {/* Floating Incoming Call Ringing Banner (Clearly shows Video vs Voice) */}
+      {/* Floating Incoming Call Ringing Banner */}
       {callState === "incoming" && (
         <div
           role="alertdialog"
@@ -306,34 +512,89 @@ export function VideoCallOverlay({
         </div>
       )}
 
-      {/* Floating Minimizable Video Call Card (PiP) — positioned at bottom-right so Chat (bottom-left) & Questions stay unobstructed */}
+      {/* Draggable Floating Video Call Card (Touch + Mouse Pointer Events, Viewport Bounds & Snap) */}
       {isVideoActive && (
         <aside
-          aria-label="نافذة مكالمة الفيديو المباشرة"
-          className={`cyber-card animate-fade-in-up fixed right-3 bottom-4 z-40 overflow-hidden border-2 border-[var(--th-p1)] shadow-2xl transition-all duration-200 glow-pink ${
+          ref={cardRef}
+          aria-label="نافذة مكالمة الفيديو العائمة القابلة للسحب"
+          style={
+            position
+              ? {
+                  left: `${position.x}px`,
+                  top: `${position.y}px`,
+                  right: "auto",
+                  bottom: "auto",
+                }
+              : {
+                  right: `${EDGE_MARGIN}px`,
+                  bottom: `${EDGE_MARGIN + 4}px`,
+                }
+          }
+          className={`cyber-card fixed z-40 overflow-hidden border-2 border-[var(--th-p1)] shadow-2xl glow-pink ${
+            isDragging
+              ? "transition-none scale-[1.02]"
+              : "transition-[left,top,width] duration-200 ease-out"
+          } ${
             minimized
-              ? "w-[146px] rounded-2xl"
-              : "w-[min(272px,calc(100vw-6.5rem))] sm:w-[300px] rounded-3xl"
+              ? "w-[148px] rounded-2xl"
+              : "w-[min(272px,calc(100vw-2rem))] sm:w-[300px] rounded-3xl"
           }`}
         >
-          {/* Main Partner Video Canvas */}
+          {/* Dedicated Top Drag Handle Bar (touch-none prevents page scroll while dragging) */}
           <div
-            className={`relative w-full overflow-hidden bg-black/90 ${
-              minimized ? "h-[112px]" : "aspect-[4/3]"
+            onPointerDown={handleDragPointerDown}
+            onPointerMove={handleDragPointerMove}
+            onPointerUp={handleDragPointerEnd}
+            onPointerCancel={handleDragPointerEnd}
+            className="touch-none select-none flex cursor-grab items-center justify-between gap-2 border-b border-[var(--th-border-subtle)] bg-[var(--th-surface)] px-2.5 py-1.5 active:cursor-grabbing"
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <GripHorizontal className="h-4 w-4 shrink-0 text-[var(--th-p1-text)]" />
+              <span className="truncate text-[10px] font-black text-[var(--th-text-secondary)]">
+                {minimized ? partnerName : `فيديو • ${partnerName}`}
+              </span>
+            </div>
+
+            <div className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] px-2 py-0.5 text-[10px] font-black text-[var(--th-text)]">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  callState === "connected"
+                    ? "bg-emerald-500 animate-pulse"
+                    : "bg-amber-400 animate-ping"
+                }`}
+              />
+              {callState === "connected" ? (
+                <span dir="ltr" className="cyber-num text-[var(--th-accent-text)]">
+                  {formatDuration(durationSec)}
+                </span>
+              ) : (
+                <span>ربط</span>
+              )}
+            </div>
+          </div>
+
+          {/* Main Partner Video Canvas (Also Draggable via touch-none) */}
+          <div
+            onPointerDown={handleDragPointerDown}
+            onPointerMove={handleDragPointerMove}
+            onPointerUp={handleDragPointerEnd}
+            onPointerCancel={handleDragPointerEnd}
+            className={`touch-none select-none relative w-full cursor-grab overflow-hidden bg-black/90 active:cursor-grabbing ${
+              minimized ? "h-[106px]" : "aspect-[4/3]"
             }`}
           >
             <video
               ref={remoteVideoRef}
               autoPlay
               playsInline
-              className={`h-full w-full object-cover ${
+              className={`pointer-events-none h-full w-full object-cover ${
                 hasRemoteVideoTrack ? "opacity-100" : "opacity-0"
               }`}
             />
 
-            {/* Waiting / Connecting Placeholder until Remote Video Track Arrives */}
+            {/* Waiting / Connecting Placeholder */}
             {!hasRemoteVideoTrack && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-gradient-to-b from-black/60 to-black/90 px-3 text-center">
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-gradient-to-b from-black/60 to-black/90 px-3 text-center">
                 <Loader2 className="h-6 w-6 animate-spin text-[var(--th-p2)]" />
                 <p className="text-[11px] font-black text-white">
                   {callState === "calling"
@@ -343,37 +604,21 @@ export function VideoCallOverlay({
               </div>
             )}
 
-            {/* Top-Right Status & Live Duration Pill */}
-            <div className="absolute top-2 right-2 inline-flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-0.5 text-[10px] font-black text-white backdrop-blur-xs">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  callState === "connected"
-                    ? "bg-emerald-400 animate-pulse"
-                    : "bg-amber-400 animate-ping"
-                }`}
-              />
-              {callState === "connected" ? (
-                <span dir="ltr" className="cyber-num">
-                  {formatDuration(durationSec)}
-                </span>
-              ) : (
-                <span>فيديو</span>
-              )}
-            </div>
-
-            {/* Minimized Quick Expand Button */}
+            {/* Minimized Quick Expand + HangUp Buttons */}
             {minimized && (
               <div className="absolute right-1.5 bottom-1.5 left-1.5 flex items-center justify-between gap-1">
                 <button
                   type="button"
+                  onPointerDown={stopButtonPointerDown}
                   onClick={() => setMinimized(false)}
                   aria-label="تكبير نافذة الفيديو"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-black/70 text-white backdrop-blur-xs transition hover:bg-black/90 active:scale-90"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-black/75 text-white backdrop-blur-xs transition hover:bg-black/95 active:scale-90"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
+                  onPointerDown={stopButtonPointerDown}
                   onClick={onHangUp}
                   aria-label="إنهاء المكالمة"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-600 text-white transition hover:bg-rose-500 active:scale-90"
@@ -385,7 +630,7 @@ export function VideoCallOverlay({
 
             {/* Self Picture-in-Picture (PiP) Mirrored Thumbnail (Expanded Only) */}
             {!minimized && (
-              <div className="absolute top-2 left-2 h-[78px] w-[60px] overflow-hidden rounded-xl border-2 border-white/60 bg-black/85 shadow-lg">
+              <div className="pointer-events-none absolute top-2 left-2 h-[78px] w-[60px] overflow-hidden rounded-xl border-2 border-white/60 bg-black/85 shadow-lg">
                 <video
                   ref={localVideoRef}
                   autoPlay
@@ -404,11 +649,12 @@ export function VideoCallOverlay({
             )}
           </div>
 
-          {/* Full Video Call Controls Strip (Expanded Only) */}
+          {/* Full Video Call Controls Strip (Expanded Only — buttons stop drag propagation) */}
           {!minimized && (
             <div className="flex items-center justify-between gap-1 bg-[var(--th-surface)] px-2.5 py-2">
               <button
                 type="button"
+                onPointerDown={stopButtonPointerDown}
                 onClick={onToggleMute}
                 title={isMuted ? "تشغيل المايك" : "كتم المايك"}
                 aria-label={isMuted ? "تشغيل المايك" : "كتم المايك"}
@@ -427,6 +673,7 @@ export function VideoCallOverlay({
 
               <button
                 type="button"
+                onPointerDown={stopButtonPointerDown}
                 onClick={onToggleCamera}
                 title={isCameraOff ? "تشغيل الكاميرا" : "إيقاف الكاميرا"}
                 aria-label={isCameraOff ? "تشغيل الكاميرا" : "إيقاف الكاميرا"}
@@ -446,6 +693,7 @@ export function VideoCallOverlay({
               <button
                 type="button"
                 disabled={switchingCamera || isCameraOff}
+                onPointerDown={stopButtonPointerDown}
                 onClick={onSwitchCamera}
                 title="تبديل الكاميرا (أمامية / خلفية)"
                 aria-label="تبديل الكاميرا"
@@ -458,6 +706,7 @@ export function VideoCallOverlay({
 
               <button
                 type="button"
+                onPointerDown={stopButtonPointerDown}
                 onClick={() => setMinimized(true)}
                 title="تصغير النافذة"
                 aria-label="تصغير نافذة الفيديو"
@@ -468,6 +717,7 @@ export function VideoCallOverlay({
 
               <button
                 type="button"
+                onPointerDown={stopButtonPointerDown}
                 onClick={onHangUp}
                 title="إنهاء المكالمة"
                 aria-label="إنهاء المكالمة"
