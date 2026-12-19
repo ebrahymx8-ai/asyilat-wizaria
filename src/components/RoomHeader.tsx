@@ -1,14 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
+  Award,
   Check,
   Copy,
   Crown,
   HeartHandshake,
   Link2,
   Palette,
+  RefreshCw,
   User,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
@@ -16,14 +18,35 @@ import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { DEFAULT_THEME, isValidTheme, type ThemeId } from "@/lib/themes";
 import type { PlayerDoc, PlayerKey, RoomDoc } from "@/lib/types";
 
+const ONLINE_THRESHOLD_MS = 35_000;
+
 interface RoomHeaderProps {
   roomCode: string;
   room: RoomDoc;
   players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
   myKey: PlayerKey;
   themeBusy?: boolean;
+  resyncing?: boolean;
   onChangeTheme: (theme: ThemeId) => void;
+  onResync?: () => Promise<void> | void;
+  onOpenSummary?: () => void;
   onExit?: () => void;
+}
+
+function isPlayerOnline(
+  player: PlayerDoc | null,
+  isSelf: boolean,
+  nowMs: number
+): boolean {
+  if (isSelf) {
+    return typeof navigator !== "undefined" ? navigator.onLine : true;
+  }
+  if (!player) return false;
+  const ts = player.lastSeen ?? player.joinedAt;
+  if (!ts || typeof ts.toMillis !== "function") {
+    return true;
+  }
+  return nowMs - ts.toMillis() <= ONLINE_THRESHOLD_MS;
 }
 
 export function RoomHeader({
@@ -32,10 +55,21 @@ export function RoomHeader({
   players,
   myKey,
   themeBusy = false,
+  resyncing = false,
   onChangeTheme,
+  onResync,
+  onOpenSummary,
   onExit,
 }: RoomHeaderProps) {
   const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
+  const [justResynced, setJustResynced] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Re-evaluate partner presence smoothly every 10 seconds
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 10_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const isHost = myKey === "p1";
   const hostDisplayName = players.p1?.name || room.hostName || "المضيف";
@@ -43,6 +77,9 @@ export function RoomHeader({
   const activeTheme: ThemeId = isValidTheme(room.theme)
     ? room.theme
     : DEFAULT_THEME;
+
+  const hostOnline = isPlayerOnline(players.p1, myKey === "p1", nowMs);
+  const guestOnline = isPlayerOnline(players.p2, myKey === "p2", nowMs);
 
   async function copyText(text: string, type: "code" | "link") {
     try {
@@ -66,6 +103,14 @@ export function RoomHeader({
     const url = `${window.location.origin}/room/${roomCode}`;
     const inviteText = `ادخل معي غرفة "أسئلة وزارية" ⚡\nرقم الضيف: ${roomCode}\nالرابط المباشر: ${url}`;
     copyText(inviteText, "link");
+  }
+
+  async function handleResyncClick() {
+    if (!onResync || resyncing) return;
+    await onResync();
+    setNowMs(Date.now());
+    setJustResynced(true);
+    setTimeout(() => setJustResynced(false), 1800);
   }
 
   return (
@@ -110,8 +155,8 @@ export function RoomHeader({
         </div>
       </div>
 
-      {/* Row 2: Room Code & Copy Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Row 2: Room Code & Quick Utility Controls (Copy, Link, Resync, Summary) */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2.5 py-1">
           <span className="text-[10px] font-bold text-[var(--th-accent-text)] opacity-85">
             كود الغرفة
@@ -124,26 +169,26 @@ export function RoomHeader({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => copyText(roomCode, "code")}
             title="نسخ رقم الغرفة"
-            className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-border-subtle)] bg-[var(--th-surface-muted)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--th-text)] transition hover:border-[var(--th-accent-border)] hover:text-[var(--th-accent-text)] active:scale-95"
+            className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-border-subtle)] bg-[var(--th-surface-muted)] px-2 py-1.5 text-[11px] font-bold text-[var(--th-text)] transition hover:border-[var(--th-accent-border)] active:scale-95"
           >
             {copiedType === "code" ? (
               <Check className="h-3.5 w-3.5 text-[var(--th-accent-text)]" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
-            <span>{copiedType === "code" ? "تم" : "نسخ الرقم"}</span>
+            <span>{copiedType === "code" ? "تم" : "نسخ"}</span>
           </button>
 
           <button
             type="button"
             onClick={handleCopyLink}
             title="نسخ رابط الدعوة للواتساب"
-            className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-2.5 py-1.5 text-[11px] font-bold text-[var(--th-p2-text)] transition hover:opacity-90 active:scale-95"
+            className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-2 py-1.5 text-[11px] font-bold text-[var(--th-p2-text)] transition hover:opacity-90 active:scale-95"
           >
             {copiedType === "link" ? (
               <Check className="h-3.5 w-3.5 text-[var(--th-accent-text)]" />
@@ -152,12 +197,39 @@ export function RoomHeader({
             )}
             <span>{copiedType === "link" ? "نُسخ!" : "الرابط"}</span>
           </button>
+
+          {onResync && (
+            <button
+              type="button"
+              onClick={handleResyncClick}
+              disabled={resyncing}
+              title="إعادة مزامنة الغرفة"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-border-subtle)] bg-[var(--th-surface-muted)] px-2 py-1.5 text-[11px] font-bold text-[var(--th-text-secondary)] transition hover:border-[var(--th-p2-border)] hover:text-[var(--th-text)] active:scale-95"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${resyncing ? "animate-spin text-[var(--th-p2)]" : ""}`}
+              />
+              <span>{justResynced ? "تحدّث ✓" : "مزامنة"}</span>
+            </button>
+          )}
+
+          {onOpenSummary && (
+            <button
+              type="button"
+              onClick={onOpenSummary}
+              title="عرض ملخص الجلسة"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2 py-1.5 text-[11px] font-black text-[var(--th-accent-text)] transition hover:opacity-90 active:scale-95"
+            >
+              <Award className="h-3.5 w-3.5" />
+              <span>الملخص</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Row 3: Players & Live Scoreboard */}
+      {/* Row 3: Players with Live Presence Indicators & Scoreboard */}
       <div className="grid grid-cols-3 gap-2">
-        {/* Host Score (p1) */}
+        {/* Host Score + Presence (p1) */}
         <div
           className={`flex flex-col items-center rounded-xl border px-2 py-1.5 ${
             myKey === "p1"
@@ -168,23 +240,37 @@ export function RoomHeader({
           <span className="max-w-full truncate text-[11px] font-bold text-[var(--th-p1-text)]">
             {hostDisplayName}
           </span>
-          <span className="cyber-num text-base font-black text-[var(--th-p1)]">
+          <span className="cyber-num text-base font-black leading-tight text-[var(--th-p1)]">
             {room.scores?.p1 ?? 0}
+          </span>
+          <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] font-extrabold">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                hostOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+              }`}
+            />
+            <span
+              className={
+                hostOnline ? "text-emerald-500" : "text-[var(--th-text-muted)]"
+              }
+            >
+              {hostOnline ? "متصل" : "غير متصل"}
+            </span>
           </span>
         </div>
 
         {/* Compatibility / Match Counter */}
-        <div className="flex flex-col items-center rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2 py-1.5">
+        <div className="flex flex-col items-center justify-center rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2 py-1.5">
           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--th-accent-text)]">
             <HeartHandshake className="h-3 w-3" />
             <span>التوافق</span>
           </span>
-          <span className="cyber-num text-base font-black text-[var(--th-accent-text)] text-glow-yellow">
+          <span className="cyber-num text-lg font-black text-[var(--th-accent-text)] text-glow-yellow">
             {room.scores?.matchCount ?? 0}
           </span>
         </div>
 
-        {/* Guest Score (p2) */}
+        {/* Guest Score + Presence (p2) */}
         <div
           className={`flex flex-col items-center rounded-xl border px-2 py-1.5 ${
             myKey === "p2"
@@ -195,8 +281,22 @@ export function RoomHeader({
           <span className="max-w-full truncate text-[11px] font-bold text-[var(--th-p2-text)]">
             {guestDisplayName}
           </span>
-          <span className="cyber-num text-base font-black text-[var(--th-p2)]">
+          <span className="cyber-num text-base font-black leading-tight text-[var(--th-p2)]">
             {room.scores?.p2 ?? 0}
+          </span>
+          <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] font-extrabold">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                guestOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+              }`}
+            />
+            <span
+              className={
+                guestOnline ? "text-emerald-500" : "text-[var(--th-text-muted)]"
+              }
+            >
+              {guestOnline ? "متصل" : "غير متصل"}
+            </span>
           </span>
         </div>
       </div>

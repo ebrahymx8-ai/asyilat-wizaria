@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { RotateCcw, Sparkles, Trophy } from "lucide-react";
+import { Award, RotateCcw, Sparkles, Trophy } from "lucide-react";
+import { RoundTimer } from "@/components/RoundTimer";
 import { MEMORY_SYMBOLS } from "@/lib/couplesData";
 import {
   flipMemoryCard,
@@ -16,6 +17,7 @@ interface MemoryGameProps {
   myKey: PlayerKey;
   hostName: string;
   guestName: string;
+  onOpenSummary?: () => void;
 }
 
 const SYMBOL_MAP = new Map(MEMORY_SYMBOLS.map((s) => [s.id, s]));
@@ -26,6 +28,7 @@ export function MemoryGame({
   myKey,
   hostName,
   guestName,
+  onOpenSummary,
 }: MemoryGameProps) {
   const [busy, setBusy] = useState(false);
   const state = room.gameState as MemoryGameState;
@@ -130,6 +133,14 @@ export function MemoryGame({
         </div>
       )}
 
+      {/* Optional Synced Round Timer */}
+      <RoundTimer
+        roomCode={roomCode}
+        timer={room.roundTimer}
+        isHost={isHost}
+        active={!finished}
+      />
+
       {/* 4x4 Memory Card Grid */}
       <div
         dir="ltr"
@@ -175,17 +186,32 @@ export function MemoryGame({
         })}
       </div>
 
-      {/* Host Reset on Finish */}
-      {finished && isHost && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={handleRestart}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--th-accent)] px-5 py-3.5 text-sm font-black text-[var(--th-accent-on)] transition active:scale-[0.98] glow-yellow"
-        >
-          <RotateCcw className="h-4 w-4" />
-          <span>خلط بطاقات جولة جديدة</span>
-        </button>
+      {/* Host Reset & Summary on Finish */}
+      {finished && (
+        <div className="space-y-2.5">
+          {isHost && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleRestart}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--th-accent)] px-5 py-3.5 text-sm font-black text-[var(--th-accent-on)] transition active:scale-[0.98] glow-yellow"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>خلط بطاقات جولة جديدة</span>
+            </button>
+          )}
+
+          {onOpenSummary && (
+            <button
+              type="button"
+              onClick={onOpenSummary}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] px-5 py-3 text-sm font-black text-[var(--th-p1-text)] transition active:scale-[0.98]"
+            >
+              <Award className="h-4 w-4" />
+              <span>عرض ملخص الجلسة</span>
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

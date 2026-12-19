@@ -5,10 +5,12 @@ import { useParams, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   Crown,
   LayoutGrid,
   Loader2,
   RotateCcw,
+  SkipForward,
   Sparkles,
   UserPlus,
 } from "lucide-react";
@@ -16,6 +18,7 @@ import { CyberLogo } from "@/components/CyberLogo";
 import { RoomHeader } from "@/components/RoomHeader";
 import { WaitingRoom } from "@/components/WaitingRoom";
 import { GameMenu } from "@/components/GameMenu";
+import { SessionSummaryModal } from "@/components/SessionSummaryModal";
 import { useTheme } from "@/components/ThemeProvider";
 import { XoGame } from "@/components/games/XoGame";
 import { WhoIsMoreGame } from "@/components/games/WhoIsMoreGame";
@@ -28,14 +31,25 @@ import {
   joinRoom,
   loadRoomSession,
   resetCurrentRound,
+  resyncRoomSnapshot,
   returnToMenu,
   selectGameMode,
+  sendPlayerHeartbeat,
+  setRoomSummaryOpen,
+  skipCurrentQuestionAsHost,
   subscribeToPlayers,
   subscribeToRoom,
   updateRoomTheme,
 } from "@/lib/gameService";
 import { DEFAULT_THEME, isValidTheme, type ThemeId } from "@/lib/themes";
 import type { GameMode, PlayerDoc, RoomDoc, RoomSession } from "@/lib/types";
+
+const SKIPPABLE_MODES: GameMode[] = [
+  "who_is_more",
+  "would_you_rather",
+  "truth_dare",
+  "mind_meld",
+];
 
 export default function RoomPage() {
   const params = useParams<{ code: string }>();
@@ -53,10 +67,13 @@ export default function RoomPage() {
     p2: PlayerDoc | null;
   }>({ p1: null, p2: null });
 
+  const [listenerVersion, setListenerVersion] = useState(0);
+  const [localSummaryOpen, setLocalSummaryOpen] = useState(false);
   const [guestJoinName, setGuestJoinName] = useState("");
   const [joining, setJoining] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [themeBusy, setThemeBusy] = useState(false);
+  const [resyncing, setResyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Load stored role session for this room code
@@ -67,7 +84,7 @@ export default function RoomPage() {
     setSessionChecked(true);
   }, [roomCode]);
 
-  // Realtime Firestore listeners
+  // Realtime Firestore listeners (re-subscribed cleanly on manual resync)
   useEffect(() => {
     if (!roomCode || !isFirebaseConfigured) return;
 
@@ -101,7 +118,39 @@ export default function RoomPage() {
       unsubRoom();
       unsubPlayers();
     };
-  }, [roomCode]);
+  }, [roomCode, listenerVersion]);
+
+  // Periodic Presence Heartbeat (lastSeen) while inside the room
+  useEffect(() => {
+    if (!roomCode || !session || !isFirebaseConfigured) return;
+
+    const pulse = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      void sendPlayerHeartbeat(roomCode, session.playerKey).catch(() => {
+        // Ignore transient offline heartbeat failure
+      });
+    };
+
+    pulse();
+    const interval = window.setInterval(pulse, 12_000);
+    window.addEventListener("online", pulse);
+    document.addEventListener("visibilitychange", pulse);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("online", pulse);
+      document.removeEventListener("visibilitychange", pulse);
+    };
+  }, [roomCode, session]);
+
+  // Open Summary Modal automatically when Host broadcasts it
+  useEffect(() => {
+    if (room?.summaryOpen) {
+      setLocalSummaryOpen(true);
+    }
+  }, [room?.summaryOpen]);
 
   // Sync room theme from Firestore instantaneously to both Host & Guest
   useEffect(() => {
@@ -148,6 +197,30 @@ export default function RoomPage() {
     }
   }
 
+  async function handleResyncRoom() {
+    if (!roomCode || resyncing) return;
+    setResyncing(true);
+    setError(null);
+    try {
+      const fresh = await resyncRoomSnapshot(roomCode);
+      if (fresh.room) {
+        setRoom(fresh.room);
+        setRoomNotFound(false);
+      }
+      setPlayers(fresh.players);
+      if (session) {
+        await sendPlayerHeartbeat(roomCode, session.playerKey);
+      }
+      setListenerVersion((v) => v + 1);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "تعذر إعادة مزامنة الغرفة حالياً."
+      );
+    } finally {
+      setResyncing(false);
+    }
+  }
+
   async function handleSelectGame(mode: Exclude<GameMode, "menu">) {
     if (!session || session.playerKey !== "p1" || actionBusy) return;
     setActionBusy(true);
@@ -175,6 +248,38 @@ export default function RoomPage() {
       await resetCurrentRound(roomCode, room);
     } finally {
       setActionBusy(false);
+    }
+  }
+
+  async function handleHostSkipQuestion() {
+    if (!session || session.playerKey !== "p1" || actionBusy) return;
+    setActionBusy(true);
+    try {
+      await skipCurrentQuestionAsHost(roomCode);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handleOpenSummary(broadcastToRoom = false) {
+    setLocalSummaryOpen(true);
+    if (broadcastToRoom && session?.playerKey === "p1") {
+      try {
+        await setRoomSummaryOpen(roomCode, true);
+      } catch {
+        // Local modal already open
+      }
+    }
+  }
+
+  async function handleCloseSummary() {
+    setLocalSummaryOpen(false);
+    if (session?.playerKey === "p1" && room?.summaryOpen) {
+      try {
+        await setRoomSummaryOpen(roomCode, false);
+      } catch {
+        // Ignore
+      }
     }
   }
 
@@ -246,7 +351,7 @@ export default function RoomPage() {
     return (
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-8">
         <div className="mb-6 flex justify-center">
-          <CyberLogo compact />
+          <CyberLogo variant="compact" />
         </div>
 
         <section className="cyber-card rounded-3xl p-6 space-y-4 animate-fade-in-up">
@@ -322,17 +427,22 @@ export default function RoomPage() {
   const hostName = players.p1?.name || room.hostName || "المضيف";
   const guestName = players.p2?.name || "الضيف";
   const isWaitingForGuest = room.status === "waiting" || !players.p2;
+  const canHostSkipQuestion = SKIPPABLE_MODES.includes(room.mode);
+  const summaryVisible = localSummaryOpen;
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3.5 px-3.5 py-3 pb-8">
-      {/* Sticky Live HUD Header with Compact Dynamic Logo & Synced Theme Switcher */}
+      {/* Sticky Live HUD Header with Presence, Resync, Summary, Compact Logo & Theme Switcher */}
       <RoomHeader
         roomCode={roomCode}
         room={room}
         players={players}
         myKey={session.playerKey}
         themeBusy={themeBusy}
+        resyncing={resyncing}
         onChangeTheme={handleChangeTheme}
+        onResync={handleResyncRoom}
+        onOpenSummary={() => void handleOpenSummary(false)}
         onExit={() => router.push("/")}
       />
 
@@ -342,20 +452,32 @@ export default function RoomPage() {
         </div>
       )}
 
-      {/* Host-only In-Game Controls Bar */}
+      {/* Host-only In-Game Controls Bar (Skip Question, Reset Round, Back to Menu) */}
       {!isWaitingForGuest && room.mode !== "menu" && isHost && (
-        <div className="cyber-card flex items-center justify-between gap-2 rounded-2xl border-[var(--th-p1-border)] p-2">
+        <div className="cyber-card flex flex-wrap items-center justify-between gap-2 rounded-2xl border-[var(--th-p1-border)] p-2">
           <div className="flex items-center gap-1.5 pr-1 text-[11px] font-bold text-[var(--th-p1-text)]">
             <Crown className="h-3.5 w-3.5" />
             <span>تحكم المضيف</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canHostSkipQuestion && (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleHostSkipQuestion}
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-2.5 py-1.5 text-xs font-black text-[var(--th-p2-text)] transition active:scale-95"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+                <span>تبديل السؤال</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={actionBusy}
               onClick={handleResetRound}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1.5 text-xs font-black text-[var(--th-accent-text)] transition active:scale-95"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2.5 py-1.5 text-xs font-black text-[var(--th-accent-text)] transition active:scale-95"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>إعادة الجولة</span>
@@ -365,10 +487,10 @@ export default function RoomPage() {
               type="button"
               disabled={actionBusy}
               onClick={handleReturnToMenu}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--th-p1)] px-3 py-1.5 text-xs font-black text-[var(--th-p1-on)] transition active:scale-95"
+              className="inline-flex items-center gap-1 rounded-xl bg-[var(--th-p1)] px-2.5 py-1.5 text-xs font-black text-[var(--th-p1-on)] transition active:scale-95"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              <span>العودة للقائمة</span>
+              <span>القائمة</span>
             </button>
           </div>
         </div>
@@ -378,12 +500,28 @@ export default function RoomPage() {
       {isWaitingForGuest ? (
         <WaitingRoom roomCode={roomCode} hostName={hostName} />
       ) : room.mode === "menu" ? (
-        <GameMenu
-          isHost={isHost}
-          hostName={hostName}
-          busy={actionBusy}
-          onSelectGame={handleSelectGame}
-        />
+        <div className="space-y-3">
+          <GameMenu
+            isHost={isHost}
+            hostName={hostName}
+            busy={actionBusy}
+            onSelectGame={handleSelectGame}
+          />
+
+          {/* Summary Card Trigger inside Menu */}
+          <button
+            type="button"
+            onClick={() => void handleOpenSummary(isHost)}
+            className="cyber-card-yellow flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-black text-[var(--th-accent-text)] transition active:scale-[0.98]"
+          >
+            <Award className="h-5 w-5" />
+            <span>
+              {isHost
+                ? "عرض ملخص الجلسة للطرفين"
+                : "عرض ملخص الجلسة"}
+            </span>
+          </button>
+        </div>
       ) : room.mode === "xo" ? (
         <XoGame
           roomCode={roomCode}
@@ -391,6 +529,7 @@ export default function RoomPage() {
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
+          onOpenSummary={() => void handleOpenSummary(isHost)}
         />
       ) : room.mode === "who_is_more" ? (
         <WhoIsMoreGame
@@ -423,6 +562,7 @@ export default function RoomPage() {
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
+          onOpenSummary={() => void handleOpenSummary(isHost)}
         />
       ) : room.mode === "mind_meld" ? (
         <MindMeldGame
@@ -433,6 +573,16 @@ export default function RoomPage() {
           guestName={guestName}
         />
       ) : null}
+
+      {/* Session Summary Card Modal */}
+      <SessionSummaryModal
+        open={summaryVisible}
+        onClose={() => void handleCloseSummary()}
+        roomCode={roomCode}
+        room={room}
+        hostName={hostName}
+        guestName={guestName}
+      />
     </main>
   );
 }

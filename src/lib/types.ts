@@ -20,12 +20,35 @@ export interface RoomScores {
   matchCount: number;
 }
 
+export type TimerDuration = 0 | 15 | 30 | 60;
+
+export interface RoundTimerState {
+  durationSec: TimerDuration;
+  startedAtMs: number | null;
+}
+
+export interface SharedHighlight {
+  game: "who_is_more" | "would_you_rather" | "mind_meld";
+  question: string;
+  p1Answer: string;
+  p2Answer: string;
+  matched: boolean;
+  createdAt: number;
+}
+
+export interface SessionStats {
+  totalRounds: number;
+  compatibilityRounds: number;
+  highlights: SharedHighlight[];
+}
+
 export interface PlayerDoc {
   name: string;
   role: PlayerRole;
   isReady: boolean;
   lastAnswer: string | null;
   joinedAt: Timestamp | null;
+  lastSeen?: Timestamp | null;
 }
 
 /* ---------- Individual Game States ---------- */
@@ -119,6 +142,9 @@ export interface RoomDoc {
   currentTurn: PlayerKey;
   scores: RoomScores;
   gameState: GameStatePayload;
+  roundTimer?: RoundTimerState;
+  sessionStats?: SessionStats;
+  summaryOpen?: boolean;
   updatedAt: Timestamp | null;
 }
 

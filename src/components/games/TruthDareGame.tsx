@@ -9,6 +9,7 @@ import {
   Shuffle,
   SkipForward,
 } from "lucide-react";
+import { RoundTimer } from "@/components/RoundTimer";
 import { DARE_CARDS, TRUTH_CARDS } from "@/lib/couplesData";
 import {
   completeTruthOrDareCard,
@@ -37,6 +38,7 @@ export function TruthDareGame({
   const pointerStartX = useRef<number | null>(null);
 
   const state = room.gameState as TruthDareState;
+  const isHost = myKey === "p1";
   const isMyTurn = room.currentTurn === myKey;
   const activePlayerName = room.currentTurn === "p1" ? hostName : guestName;
   const mySkips = state?.skipsRemaining?.[myKey] ?? 0;
@@ -154,6 +156,14 @@ export function TruthDareGame({
             : "دورك الآن! اختر بطاقة صراحة أو تحدٍ"
           : `دور ${activePlayerName} الآن...`}
       </div>
+
+      {/* Optional Synced Round Timer */}
+      <RoundTimer
+        roomCode={roomCode}
+        timer={room.roundTimer}
+        isHost={isHost}
+        active={hasCard}
+      />
 
       {/* Choice Stage OR Active Drawn Card */}
       {!hasCard ? (

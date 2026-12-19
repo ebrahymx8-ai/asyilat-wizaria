@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { RotateCcw, Trophy } from "lucide-react";
+import { Award, RotateCcw, Trophy } from "lucide-react";
 import { playXoMove, resetCurrentRound } from "@/lib/gameService";
 import type { PlayerKey, RoomDoc, XoGameState } from "@/lib/types";
 
@@ -11,6 +11,7 @@ interface XoGameProps {
   myKey: PlayerKey;
   hostName: string;
   guestName: string;
+  onOpenSummary?: () => void;
 }
 
 export function XoGame({
@@ -19,6 +20,7 @@ export function XoGame({
   myKey,
   hostName,
   guestName,
+  onOpenSummary,
 }: XoGameProps) {
   const [submitting, setSubmitting] = useState(false);
   const state = room.gameState as XoGameState;
@@ -152,23 +154,36 @@ export function XoGame({
         })}
       </div>
 
-      {/* Host-only Quick Reset Button */}
-      {isHost && winner !== null && (
-        <button
-          type="button"
-          onClick={handleQuickReset}
-          disabled={submitting}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--th-accent)] px-5 py-3.5 text-sm font-black text-[var(--th-accent-on)] transition active:scale-[0.98] glow-yellow"
-        >
-          <RotateCcw className="h-4 w-4" />
-          <span>جولة جديدة سريعة</span>
-        </button>
-      )}
+      {/* Host-only Quick Reset + Summary Button on Round End */}
+      {winner !== null && (
+        <div className="space-y-2.5">
+          {isHost ? (
+            <button
+              type="button"
+              onClick={handleQuickReset}
+              disabled={submitting}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--th-accent)] px-5 py-3.5 text-sm font-black text-[var(--th-accent-on)] transition active:scale-[0.98] glow-yellow"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>جولة جديدة سريعة</span>
+            </button>
+          ) : (
+            <p className="text-center text-xs font-bold text-[var(--th-text-muted)]">
+              بانتظار {hostName} لبدء الجولة التالية...
+            </p>
+          )}
 
-      {!isHost && winner !== null && (
-        <p className="text-center text-xs font-bold text-[var(--th-text-muted)]">
-          بانتظار {hostName} لبدء الجولة التالية...
-        </p>
+          {onOpenSummary && (
+            <button
+              type="button"
+              onClick={onOpenSummary}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] px-5 py-3 text-sm font-black text-[var(--th-p1-text)] transition active:scale-[0.98]"
+            >
+              <Award className="h-4 w-4" />
+              <span>عرض ملخص الجلسة</span>
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

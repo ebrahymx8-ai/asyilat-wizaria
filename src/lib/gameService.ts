@@ -2,6 +2,9 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
+  getDocs,
+  getDocsFromServer,
   onSnapshot,
   runTransaction,
   serverTimestamp,
@@ -29,6 +32,10 @@ import type {
   PlayerKey,
   RoomDoc,
   RoomSession,
+  RoundTimerState,
+  SessionStats,
+  SharedHighlight,
+  TimerDuration,
   TruthDareState,
   WhoIsMoreState,
   WouldYouRatherState,
@@ -37,9 +44,10 @@ import type {
 
 const ROOMS_COLLECTION = "couples_rooms";
 const SESSION_PREFIX = "asyilat_wizaria_session_";
+const MAX_HIGHLIGHTS = 14;
 
 /* =========================================================
-   Helpers: Shuffling, Indexing & Local Session Storage
+   Helpers: Shuffling, Stats, Timer & Local Session Storage
    ========================================================= */
 
 function createShuffledIndices(length: number): number[] {
@@ -57,6 +65,30 @@ function getOtherPlayer(player: PlayerKey): PlayerKey {
 
 function generateFourDigitCode(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+function getSafeSessionStats(stats?: SessionStats): SessionStats {
+  return {
+    totalRounds: stats?.totalRounds ?? 0,
+    compatibilityRounds: stats?.compatibilityRounds ?? 0,
+    highlights: Array.isArray(stats?.highlights) ? stats.highlights : [],
+  };
+}
+
+function appendHighlight(
+  current: SharedHighlight[],
+  item: SharedHighlight
+): SharedHighlight[] {
+  const next = [item, ...current];
+  return next.slice(0, MAX_HIGHLIGHTS);
+}
+
+function refreshTimerIfActive(timer?: RoundTimerState): RoundTimerState {
+  const durationSec: TimerDuration = timer?.durationSec ?? 0;
+  return {
+    durationSec,
+    startedAtMs: durationSec > 0 ? Date.now() : null,
+  };
 }
 
 export function saveRoomSession(session: RoomSession): void {
@@ -199,7 +231,7 @@ export function buildInitialGameState(
 }
 
 /* =========================================================
-   Room Creation, Joining & Realtime Subscriptions
+   Room Creation, Joining, Presence & Realtime Subscriptions
    ========================================================= */
 
 export async function createRoom(
@@ -244,6 +276,16 @@ export async function createRoom(
       matchCount: 0,
     },
     gameState: {},
+    roundTimer: {
+      durationSec: 0,
+      startedAtMs: null,
+    } satisfies RoundTimerState,
+    sessionStats: {
+      totalRounds: 0,
+      compatibilityRounds: 0,
+      highlights: [],
+    } satisfies SessionStats,
+    summaryOpen: false,
     updatedAt: serverTimestamp(),
   });
 
@@ -253,6 +295,7 @@ export async function createRoom(
     isReady: true,
     lastAnswer: null,
     joinedAt: serverTimestamp(),
+    lastSeen: serverTimestamp(),
   });
 
   const session: RoomSession = {
@@ -295,6 +338,7 @@ export async function joinRoom(
     isReady: true,
     lastAnswer: null,
     joinedAt: serverTimestamp(),
+    lastSeen: serverTimestamp(),
   });
 
   await updateDoc(roomRef, {
@@ -360,8 +404,58 @@ export function subscribeToPlayers(
   );
 }
 
+export async function sendPlayerHeartbeat(
+  roomCode: string,
+  playerKey: PlayerKey
+): Promise<void> {
+  const db = getDbOrThrow();
+  const playerRef = doc(db, ROOMS_COLLECTION, roomCode, "players", playerKey);
+  await setDoc(
+    playerRef,
+    {
+      lastSeen: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
+export async function resyncRoomSnapshot(roomCode: string): Promise<{
+  room: RoomDoc | null;
+  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+}> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+  const playersCol = collection(db, ROOMS_COLLECTION, roomCode, "players");
+
+  let roomSnap;
+  let playersSnap;
+  try {
+    [roomSnap, playersSnap] = await Promise.all([
+      getDocFromServer(roomRef),
+      getDocsFromServer(playersCol),
+    ]);
+  } catch {
+    [roomSnap, playersSnap] = await Promise.all([
+      getDoc(roomRef),
+      getDocs(playersCol),
+    ]);
+  }
+
+  let p1: PlayerDoc | null = null;
+  let p2: PlayerDoc | null = null;
+  playersSnap.forEach((docSnap) => {
+    if (docSnap.id === "p1") p1 = docSnap.data() as PlayerDoc;
+    if (docSnap.id === "p2") p2 = docSnap.data() as PlayerDoc;
+  });
+
+  return {
+    room: roomSnap.exists() ? (roomSnap.data() as RoomDoc) : null,
+    players: { p1, p2 },
+  };
+}
+
 /* =========================================================
-   Host Navigation & Round Controls
+   Host Navigation, Theme, Timer, Summary & Skip Controls
    ========================================================= */
 
 export async function selectGameMode(
@@ -370,13 +464,27 @@ export async function selectGameMode(
 ): Promise<void> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
-  const { gameState, currentTurn } = buildInitialGameState(mode);
 
-  await updateDoc(roomRef, {
-    mode,
-    currentTurn,
-    gameState,
-    updatedAt: serverTimestamp(),
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    const { gameState, currentTurn } = buildInitialGameState(mode);
+    const shouldStartTimer =
+      (mode === "memory" || mode === "truth_dare") &&
+      (room.roundTimer?.durationSec ?? 0) > 0;
+
+    tx.update(roomRef, {
+      mode,
+      currentTurn,
+      gameState,
+      summaryOpen: false,
+      roundTimer: {
+        durationSec: room.roundTimer?.durationSec ?? 0,
+        startedAtMs: shouldStartTimer ? Date.now() : null,
+      } satisfies RoundTimerState,
+      updatedAt: serverTimestamp(),
+    });
   });
 }
 
@@ -393,6 +501,56 @@ export async function updateRoomTheme(
   });
 }
 
+export async function setRoomSummaryOpen(
+  roomCode: string,
+  open: boolean
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await updateDoc(roomRef, {
+    summaryOpen: open,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function setRoundTimerDuration(
+  roomCode: string,
+  durationSec: TimerDuration
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await updateDoc(roomRef, {
+    roundTimer: {
+      durationSec,
+      startedAtMs: durationSec > 0 ? Date.now() : null,
+    } satisfies RoundTimerState,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function restartRoundTimer(roomCode: string): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    const durationSec = room.roundTimer?.durationSec ?? 0;
+    if (durationSec <= 0) return;
+
+    tx.update(roomRef, {
+      roundTimer: {
+        durationSec,
+        startedAtMs: Date.now(),
+      } satisfies RoundTimerState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
 export async function returnToMenu(roomCode: string): Promise<void> {
   await selectGameMode(roomCode, "menu");
 }
@@ -403,6 +561,7 @@ export async function resetCurrentRound(
 ): Promise<void> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+  const nextTimer = refreshTimerIfActive(currentRoom.roundTimer);
 
   if (currentRoom.mode === "xo") {
     const xoState = currentRoom.gameState as XoGameState;
@@ -423,7 +582,119 @@ export async function resetCurrentRound(
   await updateDoc(roomRef, {
     currentTurn,
     gameState,
+    roundTimer: nextTimer,
     updatedAt: serverTimestamp(),
+  });
+}
+
+/**
+ * Host-only instant question/card skip synced live to Guest across all Q&A / card modes.
+ */
+export async function skipCurrentQuestionAsHost(
+  roomCode: string
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+
+    if (room.mode === "who_is_more") {
+      const state = room.gameState as WhoIsMoreState;
+      let nextOrder =
+        state?.order?.length > 0
+          ? state.order
+          : createShuffledIndices(WHO_IS_MORE_QUESTIONS.length);
+      let nextStep = (state?.step ?? 0) + 1;
+      if (nextStep >= nextOrder.length) {
+        nextOrder = createShuffledIndices(WHO_IS_MORE_QUESTIONS.length);
+        nextStep = 0;
+      }
+      tx.update(roomRef, {
+        gameState: {
+          order: nextOrder,
+          step: nextStep,
+          answers: { p1: null, p2: null },
+          revealed: false,
+          matched: null,
+        } satisfies WhoIsMoreState,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    if (room.mode === "would_you_rather") {
+      const state = room.gameState as WouldYouRatherState;
+      let nextOrder =
+        state?.order?.length > 0
+          ? state.order
+          : createShuffledIndices(WOULD_YOU_RATHER_QUESTIONS.length);
+      let nextStep = (state?.step ?? 0) + 1;
+      if (nextStep >= nextOrder.length) {
+        nextOrder = createShuffledIndices(WOULD_YOU_RATHER_QUESTIONS.length);
+        nextStep = 0;
+      }
+      tx.update(roomRef, {
+        gameState: {
+          order: nextOrder,
+          step: nextStep,
+          answers: { p1: null, p2: null },
+          revealed: false,
+          matched: null,
+        } satisfies WouldYouRatherState,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    if (room.mode === "mind_meld") {
+      const state = room.gameState as MindMeldState;
+      let nextOrder =
+        state?.order?.length > 0
+          ? state.order
+          : createShuffledIndices(MIND_MELD_QUESTIONS.length);
+      let nextStep = (state?.step ?? 0) + 1;
+      if (nextStep >= nextOrder.length) {
+        nextOrder = createShuffledIndices(MIND_MELD_QUESTIONS.length);
+        nextStep = 0;
+      }
+      tx.update(roomRef, {
+        gameState: {
+          order: nextOrder,
+          step: nextStep,
+          answers: { p1: null, p2: null },
+          revealed: false,
+          pointAwarded: false,
+        } satisfies MindMeldState,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    if (room.mode === "truth_dare") {
+      const state = room.gameState as TruthDareState;
+      const targetType: "truth" | "dare" =
+        state?.cardType ?? (Math.random() < 0.5 ? "truth" : "dare");
+      const isTruth = targetType === "truth";
+      const { index, nextUsed } = pickUnusedCardIndex(
+        isTruth ? TRUTH_CARDS.length : DARE_CARDS.length,
+        isTruth ? state?.usedTruth ?? [] : state?.usedDare ?? []
+      );
+      tx.update(roomRef, {
+        roundTimer: refreshTimerIfActive(room.roundTimer),
+        gameState: {
+          ...state,
+          cardType: targetType,
+          cardIndex: index,
+          usedTruth: isTruth ? nextUsed : state?.usedTruth ?? [],
+          usedDare: !isTruth ? nextUsed : state?.usedDare ?? [],
+          lastAction: "قام المضيف بتبديل البطاقة فوراً ⚡",
+        } satisfies TruthDareState,
+        updatedAt: serverTimestamp(),
+      });
+    }
   });
 }
 
@@ -489,8 +760,14 @@ export async function playXoMove(
       nextScores[winner] = (nextScores[winner] ?? 0) + 1;
     }
 
+    const stats = getSafeSessionStats(room.sessionStats);
+    const nextStats: SessionStats = winner
+      ? { ...stats, totalRounds: stats.totalRounds + 1 }
+      : stats;
+
     tx.update(roomRef, {
       scores: nextScores,
+      sessionStats: nextStats,
       currentTurn: winner ? room.currentTurn : getOtherPlayer(playerKey),
       gameState: {
         ...state,
@@ -510,7 +787,8 @@ export async function playXoMove(
 export async function submitWhoIsMoreAnswer(
   roomCode: string,
   playerKey: PlayerKey,
-  pickedPlayer: PlayerKey
+  pickedPlayer: PlayerKey,
+  playerNames?: { hostName: string; guestName: string }
 ): Promise<void> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
@@ -538,8 +816,32 @@ export async function submitWhoIsMoreAnswer(
       nextScores.matchCount = (nextScores.matchCount ?? 0) + 1;
     }
 
+    let nextStats = getSafeSessionStats(room.sessionStats);
+    if (bothAnswered) {
+      const order = state.order?.length ? state.order : [0];
+      const qIdx = order[(state.step ?? 0) % order.length] ?? 0;
+      const question =
+        WHO_IS_MORE_QUESTIONS[qIdx] ?? WHO_IS_MORE_QUESTIONS[0];
+      const hName = playerNames?.hostName || room.hostName || "المضيف";
+      const gName = playerNames?.guestName || "الضيف";
+
+      nextStats = {
+        totalRounds: nextStats.totalRounds + 1,
+        compatibilityRounds: nextStats.compatibilityRounds + 1,
+        highlights: appendHighlight(nextStats.highlights, {
+          game: "who_is_more",
+          question,
+          p1Answer: nextAnswers.p1 === "p1" ? hName : gName,
+          p2Answer: nextAnswers.p2 === "p1" ? hName : gName,
+          matched: Boolean(matched),
+          createdAt: Date.now(),
+        }),
+      };
+    }
+
     tx.update(roomRef, {
       scores: nextScores,
+      sessionStats: nextStats,
       gameState: {
         ...state,
         answers: nextAnswers,
@@ -551,39 +853,13 @@ export async function submitWhoIsMoreAnswer(
 
     tx.update(playerRef, {
       lastAnswer: pickedPlayer,
+      lastSeen: serverTimestamp(),
     });
   });
 }
 
 export async function nextWhoIsMoreQuestion(roomCode: string): Promise<void> {
-  const db = getDbOrThrow();
-  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
-
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(roomRef);
-    if (!snap.exists()) return;
-    const room = snap.data() as RoomDoc;
-    if (room.mode !== "who_is_more") return;
-
-    const state = room.gameState as WhoIsMoreState;
-    let nextOrder = state.order;
-    let nextStep = state.step + 1;
-    if (nextStep >= nextOrder.length) {
-      nextOrder = createShuffledIndices(WHO_IS_MORE_QUESTIONS.length);
-      nextStep = 0;
-    }
-
-    tx.update(roomRef, {
-      gameState: {
-        order: nextOrder,
-        step: nextStep,
-        answers: { p1: null, p2: null },
-        revealed: false,
-        matched: null,
-      } satisfies WhoIsMoreState,
-      updatedAt: serverTimestamp(),
-    });
-  });
+  await skipCurrentQuestionAsHost(roomCode);
 }
 
 /* =========================================================
@@ -621,8 +897,30 @@ export async function submitWouldYouRatherAnswer(
       nextScores.matchCount = (nextScores.matchCount ?? 0) + 1;
     }
 
+    let nextStats = getSafeSessionStats(room.sessionStats);
+    if (bothAnswered) {
+      const order = state.order?.length ? state.order : [0];
+      const qIdx = order[(state.step ?? 0) % order.length] ?? 0;
+      const item =
+        WOULD_YOU_RATHER_QUESTIONS[qIdx] ?? WOULD_YOU_RATHER_QUESTIONS[0];
+
+      nextStats = {
+        totalRounds: nextStats.totalRounds + 1,
+        compatibilityRounds: nextStats.compatibilityRounds + 1,
+        highlights: appendHighlight(nextStats.highlights, {
+          game: "would_you_rather",
+          question: `${item.optionA} / ${item.optionB}`,
+          p1Answer: nextAnswers.p1 === "A" ? item.optionA : item.optionB,
+          p2Answer: nextAnswers.p2 === "A" ? item.optionA : item.optionB,
+          matched: Boolean(matched),
+          createdAt: Date.now(),
+        }),
+      };
+    }
+
     tx.update(roomRef, {
       scores: nextScores,
+      sessionStats: nextStats,
       gameState: {
         ...state,
         answers: nextAnswers,
@@ -634,6 +932,7 @@ export async function submitWouldYouRatherAnswer(
 
     tx.update(playerRef, {
       lastAnswer: choice,
+      lastSeen: serverTimestamp(),
     });
   });
 }
@@ -641,34 +940,7 @@ export async function submitWouldYouRatherAnswer(
 export async function nextWouldYouRatherQuestion(
   roomCode: string
 ): Promise<void> {
-  const db = getDbOrThrow();
-  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
-
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(roomRef);
-    if (!snap.exists()) return;
-    const room = snap.data() as RoomDoc;
-    if (room.mode !== "would_you_rather") return;
-
-    const state = room.gameState as WouldYouRatherState;
-    let nextOrder = state.order;
-    let nextStep = state.step + 1;
-    if (nextStep >= nextOrder.length) {
-      nextOrder = createShuffledIndices(WOULD_YOU_RATHER_QUESTIONS.length);
-      nextStep = 0;
-    }
-
-    tx.update(roomRef, {
-      gameState: {
-        order: nextOrder,
-        step: nextStep,
-        answers: { p1: null, p2: null },
-        revealed: false,
-        matched: null,
-      } satisfies WouldYouRatherState,
-      updatedAt: serverTimestamp(),
-    });
-  });
+  await skipCurrentQuestionAsHost(roomCode);
 }
 
 /* =========================================================
@@ -706,12 +978,15 @@ export async function drawTruthOrDareCard(
     if (room.mode !== "truth_dare" || room.currentTurn !== playerKey) return;
 
     const state = room.gameState as TruthDareState;
+    const nextTimer = refreshTimerIfActive(room.roundTimer);
+
     if (cardType === "truth") {
       const { index, nextUsed } = pickUnusedCardIndex(
         TRUTH_CARDS.length,
         state.usedTruth ?? []
       );
       tx.update(roomRef, {
+        roundTimer: nextTimer,
         gameState: {
           ...state,
           cardType: "truth",
@@ -727,6 +1002,7 @@ export async function drawTruthOrDareCard(
         state.usedDare ?? []
       );
       tx.update(roomRef, {
+        roundTimer: nextTimer,
         gameState: {
           ...state,
           cardType: "dare",
@@ -764,6 +1040,7 @@ export async function skipTruthOrDareCard(
     );
 
     tx.update(roomRef, {
+      roundTimer: refreshTimerIfActive(room.roundTimer),
       gameState: {
         ...state,
         cardIndex: index,
@@ -800,10 +1077,19 @@ export async function completeTruthOrDareCard(
       ...room.scores,
       [playerKey]: (room.scores[playerKey] ?? 0) + 1,
     };
+    const stats = getSafeSessionStats(room.sessionStats);
 
     tx.update(roomRef, {
       scores: nextScores,
+      sessionStats: {
+        ...stats,
+        totalRounds: stats.totalRounds + 1,
+      } satisfies SessionStats,
       currentTurn: getOtherPlayer(playerKey),
+      roundTimer: {
+        durationSec: room.roundTimer?.durationSec ?? 0,
+        startedAtMs: null,
+      } satisfies RoundTimerState,
       gameState: {
         ...state,
         cardType: null,
@@ -855,7 +1141,6 @@ export async function flipMemoryCard(
       return;
     }
 
-    // Second card flipped -> check match
     const [firstIdx, secondIdx] = nextFlipped;
     const firstCard = state.cards[firstIdx];
     const secondCard = state.cards[secondIdx];
@@ -875,11 +1160,20 @@ export async function flipMemoryCard(
         [playerKey]: (room.scores[playerKey] ?? 0) + 1,
       };
       const finished = nextCards.every((c) => c.matchedBy !== null);
+      const stats = getSafeSessionStats(room.sessionStats);
 
       tx.update(roomRef, {
         scores: nextScores,
-        // Keep turn on match for exciting streaks!
+        sessionStats: finished
+          ? { ...stats, totalRounds: stats.totalRounds + 1 }
+          : stats,
         currentTurn: playerKey,
+        roundTimer: finished
+          ? {
+              durationSec: room.roundTimer?.durationSec ?? 0,
+              startedAtMs: null,
+            }
+          : refreshTimerIfActive(room.roundTimer),
         gameState: {
           ...state,
           cards: nextCards,
@@ -921,6 +1215,7 @@ export async function resolveMemoryMismatch(roomCode: string): Promise<void> {
 
     tx.update(roomRef, {
       currentTurn: getOtherPlayer(room.currentTurn),
+      roundTimer: refreshTimerIfActive(room.roundTimer),
       gameState: {
         ...state,
         flippedIndices: [],
@@ -960,10 +1255,29 @@ export async function submitMindMeldAnswer(
       ...state.answers,
       [playerKey]: answer,
     };
-    const bothAnswered =
-      nextAnswers.p1 !== null && nextAnswers.p2 !== null;
+    const bothAnswered = nextAnswers.p1 !== null && nextAnswers.p2 !== null;
+
+    let nextStats = getSafeSessionStats(room.sessionStats);
+    if (bothAnswered) {
+      const order = state.order?.length ? state.order : [0];
+      const qIdx = order[(state.step ?? 0) % order.length] ?? 0;
+      const question = MIND_MELD_QUESTIONS[qIdx] ?? MIND_MELD_QUESTIONS[0];
+      nextStats = {
+        totalRounds: nextStats.totalRounds + 1,
+        compatibilityRounds: nextStats.compatibilityRounds + 1,
+        highlights: appendHighlight(nextStats.highlights, {
+          game: "mind_meld",
+          question,
+          p1Answer: nextAnswers.p1 ?? "",
+          p2Answer: nextAnswers.p2 ?? "",
+          matched: false,
+          createdAt: Date.now(),
+        }),
+      };
+    }
 
     tx.update(roomRef, {
+      sessionStats: nextStats,
       gameState: {
         ...state,
         answers: nextAnswers,
@@ -974,6 +1288,7 @@ export async function submitMindMeldAnswer(
 
     tx.update(playerRef, {
       lastAnswer: answer,
+      lastSeen: serverTimestamp(),
     });
   });
 }
@@ -991,11 +1306,20 @@ export async function awardMindMeldMatch(roomCode: string): Promise<void> {
     const state = room.gameState as MindMeldState;
     if (!state.revealed || state.pointAwarded) return;
 
+    const stats = getSafeSessionStats(room.sessionStats);
+    const updatedHighlights = stats.highlights.map((h, idx) =>
+      idx === 0 && h.game === "mind_meld" ? { ...h, matched: true } : h
+    );
+
     tx.update(roomRef, {
       scores: {
         ...room.scores,
         matchCount: (room.scores.matchCount ?? 0) + 1,
       },
+      sessionStats: {
+        ...stats,
+        highlights: updatedHighlights,
+      } satisfies SessionStats,
       gameState: {
         ...state,
         pointAwarded: true,
@@ -1006,32 +1330,5 @@ export async function awardMindMeldMatch(roomCode: string): Promise<void> {
 }
 
 export async function nextMindMeldQuestion(roomCode: string): Promise<void> {
-  const db = getDbOrThrow();
-  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
-
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(roomRef);
-    if (!snap.exists()) return;
-    const room = snap.data() as RoomDoc;
-    if (room.mode !== "mind_meld") return;
-
-    const state = room.gameState as MindMeldState;
-    let nextOrder = state.order;
-    let nextStep = state.step + 1;
-    if (nextStep >= nextOrder.length) {
-      nextOrder = createShuffledIndices(MIND_MELD_QUESTIONS.length);
-      nextStep = 0;
-    }
-
-    tx.update(roomRef, {
-      gameState: {
-        order: nextOrder,
-        step: nextStep,
-        answers: { p1: null, p2: null },
-        revealed: false,
-        pointAwarded: false,
-      } satisfies MindMeldState,
-      updatedAt: serverTimestamp(),
-    });
-  });
+  await skipCurrentQuestionAsHost(roomCode);
 }

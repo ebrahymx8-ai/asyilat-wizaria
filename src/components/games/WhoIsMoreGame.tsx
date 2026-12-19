@@ -50,7 +50,10 @@ export function WhoIsMoreGame({
     if (myAnswer !== null || revealed || busy) return;
     setBusy(true);
     try {
-      await submitWhoIsMoreAnswer(roomCode, myKey, choice);
+      await submitWhoIsMoreAnswer(roomCode, myKey, choice, {
+        hostName,
+        guestName,
+      });
     } finally {
       setBusy(false);
     }
