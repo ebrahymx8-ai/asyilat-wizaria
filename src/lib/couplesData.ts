@@ -1,4 +1,17 @@
 import type { GameMode } from "./types";
+import type { SectionId } from "./sections";
+import {
+  BOYS_DARE,
+  BOYS_MIND_MELD,
+  BOYS_TRUTH,
+  BOYS_WHO_IS_MORE,
+  BOYS_WOULD_YOU_RATHER,
+  GIRLS_DARE,
+  GIRLS_MIND_MELD,
+  GIRLS_TRUTH,
+  GIRLS_WHO_IS_MORE,
+  GIRLS_WOULD_YOU_RATHER,
+} from "./boysGirlsData";
 
 export interface GameMeta {
   id: Exclude<GameMode, "menu">;
@@ -490,7 +503,7 @@ export const MIND_MELD_ITEMS: QuestionItem[] = [
   },
 ];
 
-// Backward-compatible string arrays derived from items
+// Backward-compatible string arrays derived from couples items
 export const WHO_IS_MORE_QUESTIONS: string[] = WHO_IS_MORE_ITEMS.map(
   (i) => i.text
 );
@@ -499,6 +512,41 @@ export const WOULD_YOU_RATHER_QUESTIONS: WouldYouRatherItem[] =
 export const TRUTH_CARDS: string[] = TRUTH_ITEMS.map((i) => i.text);
 export const DARE_CARDS: string[] = DARE_ITEMS.map((i) => i.text);
 export const MIND_MELD_QUESTIONS: string[] = MIND_MELD_ITEMS.map((i) => i.text);
+
+/* =========================================================
+   Section-Aware Question Pool Getters (couples / boys / girls)
+   ========================================================= */
+export function getWhoIsMoreItems(section: SectionId): QuestionItem[] {
+  if (section === "boys") return BOYS_WHO_IS_MORE;
+  if (section === "girls") return GIRLS_WHO_IS_MORE;
+  return WHO_IS_MORE_ITEMS;
+}
+
+export function getWouldYouRatherItems(
+  section: SectionId
+): WouldYouRatherItem[] {
+  if (section === "boys") return BOYS_WOULD_YOU_RATHER;
+  if (section === "girls") return GIRLS_WOULD_YOU_RATHER;
+  return WOULD_YOU_RATHER_ITEMS;
+}
+
+export function getTruthItems(section: SectionId): QuestionItem[] {
+  if (section === "boys") return BOYS_TRUTH;
+  if (section === "girls") return GIRLS_TRUTH;
+  return TRUTH_ITEMS;
+}
+
+export function getDareItems(section: SectionId): QuestionItem[] {
+  if (section === "boys") return BOYS_DARE;
+  if (section === "girls") return GIRLS_DARE;
+  return DARE_ITEMS;
+}
+
+export function getMindMeldItems(section: SectionId): QuestionItem[] {
+  if (section === "boys") return BOYS_MIND_MELD;
+  if (section === "girls") return GIRLS_MIND_MELD;
+  return MIND_MELD_ITEMS;
+}
 
 /* =========================================================
    5. رموز لعبة الذاكرة السريعة — Memory Match (8 أزواج = 16 بطاقة)

@@ -14,14 +14,18 @@ import {
 } from "firebase/firestore";
 import { getDbOrThrow } from "./firebase";
 import {
-  DARE_ITEMS,
+  getDareItems,
+  getMindMeldItems,
+  getTruthItems,
+  getWhoIsMoreItems,
+  getWouldYouRatherItems,
   MEMORY_SYMBOLS,
-  MIND_MELD_ITEMS,
-  TRUTH_ITEMS,
-  WHO_IS_MORE_ITEMS,
-  WOULD_YOU_RATHER_ITEMS,
 } from "./couplesData";
-import { DEFAULT_THEME, type ThemeId } from "./themes";
+import {
+  DEFAULT_SECTION,
+  resolveRoomSection,
+  type SectionId,
+} from "./sections";
 import type {
   GameMode,
   GameStatePayload,
@@ -47,7 +51,7 @@ const SESSION_PREFIX = "asyilat_wizaria_session_";
 const MAX_HIGHLIGHTS = 14;
 
 /* =========================================================
-   Helpers: Shuffling, Stats, Timer & Local Session Storage
+   Helpers: Shuffling, Decks, Stats, Timer & Session Storage
    ========================================================= */
 
 function createShuffledIndices(length: number): number[] {
@@ -165,14 +169,15 @@ export function clearRoomSession(roomCode: string): void {
 }
 
 /* =========================================================
-   Initial Game State Builders
+   Initial Game State Builders (Section-Aware)
    ========================================================= */
 
 export function buildInitialGameState(
   mode: GameMode,
   previousXoStarter?: PlayerKey,
   previousXoRound?: number,
-  spicyMode = false
+  spicyMode = false,
+  section: SectionId = DEFAULT_SECTION
 ): { gameState: GameStatePayload; currentTurn: PlayerKey } {
   switch (mode) {
     case "xo": {
@@ -191,7 +196,7 @@ export function buildInitialGameState(
 
     case "who_is_more": {
       const state: WhoIsMoreState = {
-        order: createDeckIndices(WHO_IS_MORE_ITEMS, spicyMode),
+        order: createDeckIndices(getWhoIsMoreItems(section), spicyMode),
         step: 0,
         answers: { p1: null, p2: null },
         revealed: false,
@@ -202,7 +207,7 @@ export function buildInitialGameState(
 
     case "would_you_rather": {
       const state: WouldYouRatherState = {
-        order: createDeckIndices(WOULD_YOU_RATHER_ITEMS, spicyMode),
+        order: createDeckIndices(getWouldYouRatherItems(section), spicyMode),
         step: 0,
         answers: { p1: null, p2: null },
         revealed: false,
@@ -244,7 +249,7 @@ export function buildInitialGameState(
 
     case "mind_meld": {
       const state: MindMeldState = {
-        order: createDeckIndices(MIND_MELD_ITEMS, spicyMode),
+        order: createDeckIndices(getMindMeldItems(section), spicyMode),
         step: 0,
         answers: { p1: null, p2: null },
         revealed: false,
@@ -265,7 +270,7 @@ export function buildInitialGameState(
 
 export async function createRoom(
   hostName: string,
-  initialTheme: ThemeId = DEFAULT_THEME
+  initialSection: SectionId = DEFAULT_SECTION
 ): Promise<RoomSession> {
   const cleanName = hostName.trim();
   if (!cleanName) {
@@ -297,7 +302,7 @@ export async function createRoom(
     guestCode: roomCode,
     status: "waiting",
     mode: "menu",
-    theme: initialTheme,
+    section: initialSection,
     spicyMode: false,
     currentTurn: "p1",
     scores: {
@@ -485,7 +490,7 @@ export async function resyncRoomSnapshot(roomCode: string): Promise<{
 }
 
 /* =========================================================
-   Host Navigation, Theme, Timer, Summary & Skip Controls
+   Host Navigation, Section, Spicy, Timer, Summary & Skip
    ========================================================= */
 
 export async function selectGameMode(
@@ -499,12 +504,14 @@ export async function selectGameMode(
     const snap = await tx.get(roomRef);
     if (!snap.exists()) return;
     const room = snap.data() as RoomDoc;
+    const section = resolveRoomSection(room);
     const spicyMode = Boolean(room.spicyMode);
     const { gameState, currentTurn } = buildInitialGameState(
       mode,
       undefined,
       undefined,
-      spicyMode
+      spicyMode,
+      section
     );
     const shouldStartTimer =
       (mode === "memory" || mode === "truth_dare") &&
@@ -524,6 +531,58 @@ export async function selectGameMode(
   });
 }
 
+/**
+ * Host switches the room's active section (couples / boys / girls) live in Firestore.
+ * Immediately switches both the visual style AND the active question deck for both players.
+ */
+export async function updateRoomSection(
+  roomCode: string,
+  nextSection: SectionId
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    const spicyMode = Boolean(room.spicyMode);
+
+    if (
+      room.mode === "who_is_more" ||
+      room.mode === "would_you_rather" ||
+      room.mode === "mind_meld" ||
+      room.mode === "truth_dare"
+    ) {
+      const { gameState } = buildInitialGameState(
+        room.mode,
+        undefined,
+        undefined,
+        spicyMode,
+        nextSection
+      );
+      tx.update(roomRef, {
+        section: nextSection,
+        gameState,
+        roundTimer:
+          room.mode === "truth_dare"
+            ? {
+                durationSec: room.roundTimer?.durationSec ?? 0,
+                startedAtMs: null,
+              }
+            : room.roundTimer ?? { durationSec: 0, startedAtMs: null },
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    tx.update(roomRef, {
+      section: nextSection,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
 export async function toggleRoomSpicyMode(
   roomCode: string,
   enabled: boolean
@@ -535,12 +594,13 @@ export async function toggleRoomSpicyMode(
     const snap = await tx.get(roomRef);
     if (!snap.exists()) return;
     const room = snap.data() as RoomDoc;
+    const section = resolveRoomSection(room);
 
-    // Immediately adapt active Q&A/card deck when Host toggles Spicy Mode
     if (room.mode === "who_is_more") {
+      const items = getWhoIsMoreItems(section);
       const state = room.gameState as WhoIsMoreState;
       const curIdx = state?.order?.[state.step ?? 0] ?? 0;
-      const curIsSpicy = Boolean(WHO_IS_MORE_ITEMS[curIdx]?.spicy);
+      const curIsSpicy = Boolean(items[curIdx]?.spicy);
       const nobodyAnswered =
         state?.answers?.p1 === null && state?.answers?.p2 === null;
 
@@ -548,7 +608,7 @@ export async function toggleRoomSpicyMode(
         tx.update(roomRef, {
           spicyMode: enabled,
           gameState: {
-            order: createDeckIndices(WHO_IS_MORE_ITEMS, enabled),
+            order: createDeckIndices(items, enabled),
             step: 0,
             answers: { p1: null, p2: null },
             revealed: false,
@@ -565,9 +625,7 @@ export async function toggleRoomSpicyMode(
           ...state,
           order: [
             curIdx,
-            ...createDeckIndices(WHO_IS_MORE_ITEMS, enabled).filter(
-              (idx) => idx !== curIdx
-            ),
+            ...createDeckIndices(items, enabled).filter((idx) => idx !== curIdx),
           ],
           step: 0,
         } satisfies WhoIsMoreState,
@@ -577,9 +635,10 @@ export async function toggleRoomSpicyMode(
     }
 
     if (room.mode === "would_you_rather") {
+      const items = getWouldYouRatherItems(section);
       const state = room.gameState as WouldYouRatherState;
       const curIdx = state?.order?.[state.step ?? 0] ?? 0;
-      const curIsSpicy = Boolean(WOULD_YOU_RATHER_ITEMS[curIdx]?.spicy);
+      const curIsSpicy = Boolean(items[curIdx]?.spicy);
       const nobodyAnswered =
         state?.answers?.p1 === null && state?.answers?.p2 === null;
 
@@ -587,7 +646,7 @@ export async function toggleRoomSpicyMode(
         tx.update(roomRef, {
           spicyMode: enabled,
           gameState: {
-            order: createDeckIndices(WOULD_YOU_RATHER_ITEMS, enabled),
+            order: createDeckIndices(items, enabled),
             step: 0,
             answers: { p1: null, p2: null },
             revealed: false,
@@ -604,9 +663,7 @@ export async function toggleRoomSpicyMode(
           ...state,
           order: [
             curIdx,
-            ...createDeckIndices(WOULD_YOU_RATHER_ITEMS, enabled).filter(
-              (idx) => idx !== curIdx
-            ),
+            ...createDeckIndices(items, enabled).filter((idx) => idx !== curIdx),
           ],
           step: 0,
         } satisfies WouldYouRatherState,
@@ -616,9 +673,10 @@ export async function toggleRoomSpicyMode(
     }
 
     if (room.mode === "mind_meld") {
+      const items = getMindMeldItems(section);
       const state = room.gameState as MindMeldState;
       const curIdx = state?.order?.[state.step ?? 0] ?? 0;
-      const curIsSpicy = Boolean(MIND_MELD_ITEMS[curIdx]?.spicy);
+      const curIsSpicy = Boolean(items[curIdx]?.spicy);
       const nobodyAnswered =
         state?.answers?.p1 === null && state?.answers?.p2 === null;
 
@@ -626,7 +684,7 @@ export async function toggleRoomSpicyMode(
         tx.update(roomRef, {
           spicyMode: enabled,
           gameState: {
-            order: createDeckIndices(MIND_MELD_ITEMS, enabled),
+            order: createDeckIndices(items, enabled),
             step: 0,
             answers: { p1: null, p2: null },
             revealed: false,
@@ -643,9 +701,7 @@ export async function toggleRoomSpicyMode(
           ...state,
           order: [
             curIdx,
-            ...createDeckIndices(MIND_MELD_ITEMS, enabled).filter(
-              (idx) => idx !== curIdx
-            ),
+            ...createDeckIndices(items, enabled).filter((idx) => idx !== curIdx),
           ],
           step: 0,
         } satisfies MindMeldState,
@@ -655,19 +711,20 @@ export async function toggleRoomSpicyMode(
     }
 
     if (room.mode === "truth_dare") {
+      const truthItems = getTruthItems(section);
+      const dareItems = getDareItems(section);
       const state = room.gameState as TruthDareState;
       const isTruth = state?.cardType === "truth";
       const curItem =
         state?.cardType === "truth" && state.cardIndex !== null
-          ? TRUTH_ITEMS[state.cardIndex]
+          ? truthItems[state.cardIndex]
           : state?.cardType === "dare" && state.cardIndex !== null
-          ? DARE_ITEMS[state.cardIndex]
+          ? dareItems[state.cardIndex]
           : null;
 
-      // If turning OFF while viewing a spicy card, swap immediately to classic
       if (!enabled && curItem?.spicy && state.cardType) {
         const { index, nextUsed } = pickUnusedCardIndex(
-          isTruth ? TRUTH_ITEMS : DARE_ITEMS,
+          isTruth ? truthItems : dareItems,
           isTruth ? state.usedTruth ?? [] : state.usedDare ?? [],
           false
         );
@@ -691,19 +748,6 @@ export async function toggleRoomSpicyMode(
       spicyMode: enabled,
       updatedAt: serverTimestamp(),
     });
-  });
-}
-
-export async function updateRoomTheme(
-  roomCode: string,
-  theme: ThemeId
-): Promise<void> {
-  const db = getDbOrThrow();
-  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
-
-  await updateDoc(roomRef, {
-    theme,
-    updatedAt: serverTimestamp(),
   });
 }
 
@@ -768,13 +812,16 @@ export async function resetCurrentRound(
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
   const nextTimer = refreshTimerIfActive(currentRoom.roundTimer);
+  const section = resolveRoomSection(currentRoom);
 
   if (currentRoom.mode === "xo") {
     const xoState = currentRoom.gameState as XoGameState;
     const { gameState, currentTurn } = buildInitialGameState(
       "xo",
       xoState?.starter ?? "p1",
-      xoState?.roundNumber ?? 1
+      xoState?.roundNumber ?? 1,
+      Boolean(currentRoom.spicyMode),
+      section
     );
     await updateDoc(roomRef, {
       currentTurn,
@@ -788,7 +835,8 @@ export async function resetCurrentRound(
     currentRoom.mode,
     undefined,
     undefined,
-    Boolean(currentRoom.spicyMode)
+    Boolean(currentRoom.spicyMode),
+    section
   );
   await updateDoc(roomRef, {
     currentTurn,
@@ -811,25 +859,26 @@ export async function skipCurrentQuestionAsHost(
     const snap = await tx.get(roomRef);
     if (!snap.exists()) return;
     const room = snap.data() as RoomDoc;
+    const section = resolveRoomSection(room);
     const spicyMode = Boolean(room.spicyMode);
 
     if (room.mode === "who_is_more") {
+      const items = getWhoIsMoreItems(section);
       const state = room.gameState as WhoIsMoreState;
       let nextOrder =
         state?.order?.length > 0
           ? state.order
-          : createDeckIndices(WHO_IS_MORE_ITEMS, spicyMode);
+          : createDeckIndices(items, spicyMode);
       let nextStep = (state?.step ?? 0) + 1;
-      // Skip any spicy entries if spicyMode was turned off
       while (
         !spicyMode &&
         nextStep < nextOrder.length &&
-        WHO_IS_MORE_ITEMS[nextOrder[nextStep]]?.spicy
+        items[nextOrder[nextStep]]?.spicy
       ) {
         nextStep++;
       }
       if (nextStep >= nextOrder.length) {
-        nextOrder = createDeckIndices(WHO_IS_MORE_ITEMS, spicyMode);
+        nextOrder = createDeckIndices(items, spicyMode);
         nextStep = 0;
       }
       tx.update(roomRef, {
@@ -846,21 +895,22 @@ export async function skipCurrentQuestionAsHost(
     }
 
     if (room.mode === "would_you_rather") {
+      const items = getWouldYouRatherItems(section);
       const state = room.gameState as WouldYouRatherState;
       let nextOrder =
         state?.order?.length > 0
           ? state.order
-          : createDeckIndices(WOULD_YOU_RATHER_ITEMS, spicyMode);
+          : createDeckIndices(items, spicyMode);
       let nextStep = (state?.step ?? 0) + 1;
       while (
         !spicyMode &&
         nextStep < nextOrder.length &&
-        WOULD_YOU_RATHER_ITEMS[nextOrder[nextStep]]?.spicy
+        items[nextOrder[nextStep]]?.spicy
       ) {
         nextStep++;
       }
       if (nextStep >= nextOrder.length) {
-        nextOrder = createDeckIndices(WOULD_YOU_RATHER_ITEMS, spicyMode);
+        nextOrder = createDeckIndices(items, spicyMode);
         nextStep = 0;
       }
       tx.update(roomRef, {
@@ -877,21 +927,22 @@ export async function skipCurrentQuestionAsHost(
     }
 
     if (room.mode === "mind_meld") {
+      const items = getMindMeldItems(section);
       const state = room.gameState as MindMeldState;
       let nextOrder =
         state?.order?.length > 0
           ? state.order
-          : createDeckIndices(MIND_MELD_ITEMS, spicyMode);
+          : createDeckIndices(items, spicyMode);
       let nextStep = (state?.step ?? 0) + 1;
       while (
         !spicyMode &&
         nextStep < nextOrder.length &&
-        MIND_MELD_ITEMS[nextOrder[nextStep]]?.spicy
+        items[nextOrder[nextStep]]?.spicy
       ) {
         nextStep++;
       }
       if (nextStep >= nextOrder.length) {
-        nextOrder = createDeckIndices(MIND_MELD_ITEMS, spicyMode);
+        nextOrder = createDeckIndices(items, spicyMode);
         nextStep = 0;
       }
       tx.update(roomRef, {
@@ -908,12 +959,14 @@ export async function skipCurrentQuestionAsHost(
     }
 
     if (room.mode === "truth_dare") {
+      const truthItems = getTruthItems(section);
+      const dareItems = getDareItems(section);
       const state = room.gameState as TruthDareState;
       const targetType: "truth" | "dare" =
         state?.cardType ?? (Math.random() < 0.5 ? "truth" : "dare");
       const isTruth = targetType === "truth";
       const { index, nextUsed } = pickUnusedCardIndex(
-        isTruth ? TRUTH_ITEMS : DARE_ITEMS,
+        isTruth ? truthItems : dareItems,
         isTruth ? state?.usedTruth ?? [] : state?.usedDare ?? [],
         spicyMode
       );
@@ -1053,10 +1106,10 @@ export async function submitWhoIsMoreAnswer(
 
     let nextStats = getSafeSessionStats(room.sessionStats);
     if (bothAnswered) {
+      const items = getWhoIsMoreItems(resolveRoomSection(room));
       const order = state.order?.length ? state.order : [0];
       const qIdx = order[(state.step ?? 0) % order.length] ?? 0;
-      const question =
-        WHO_IS_MORE_ITEMS[qIdx]?.text ?? WHO_IS_MORE_ITEMS[0].text;
+      const question = items[qIdx]?.text ?? items[0].text;
       const hName = playerNames?.hostName || room.hostName || "المضيف";
       const gName = playerNames?.guestName || "الضيف";
 
@@ -1134,10 +1187,10 @@ export async function submitWouldYouRatherAnswer(
 
     let nextStats = getSafeSessionStats(room.sessionStats);
     if (bothAnswered) {
+      const items = getWouldYouRatherItems(resolveRoomSection(room));
       const order = state.order?.length ? state.order : [0];
       const qIdx = order[(state.step ?? 0) % order.length] ?? 0;
-      const item =
-        WOULD_YOU_RATHER_ITEMS[qIdx] ?? WOULD_YOU_RATHER_ITEMS[0];
+      const item = items[qIdx] ?? items[0];
 
       nextStats = {
         totalRounds: nextStats.totalRounds + 1,
@@ -1198,7 +1251,6 @@ function pickUnusedCardIndex(
     }
   });
 
-  // When Spicy Mode is active, prioritize unused spicy cards first!
   if (spicyMode && eligibleSpicy.length > 0) {
     const chosen =
       eligibleSpicy[Math.floor(Math.random() * eligibleSpicy.length)];
@@ -1210,7 +1262,6 @@ function pickUnusedCardIndex(
     return { index: chosen, nextUsed: [...used, chosen] };
   }
 
-  // All eligible cards used -> reset pool cleanly
   const allEligible: number[] = [];
   items.forEach((item, idx) => {
     if (!spicyMode && item.spicy) return;
@@ -1235,13 +1286,14 @@ export async function drawTruthOrDareCard(
     const room = snap.data() as RoomDoc;
     if (room.mode !== "truth_dare" || room.currentTurn !== playerKey) return;
 
+    const section = resolveRoomSection(room);
     const state = room.gameState as TruthDareState;
     const spicyMode = Boolean(room.spicyMode);
     const nextTimer = refreshTimerIfActive(room.roundTimer);
 
     if (cardType === "truth") {
       const { index, nextUsed } = pickUnusedCardIndex(
-        TRUTH_ITEMS,
+        getTruthItems(section),
         state.usedTruth ?? [],
         spicyMode
       );
@@ -1258,7 +1310,7 @@ export async function drawTruthOrDareCard(
       });
     } else {
       const { index, nextUsed } = pickUnusedCardIndex(
-        DARE_ITEMS,
+        getDareItems(section),
         state.usedDare ?? [],
         spicyMode
       );
@@ -1294,9 +1346,10 @@ export async function skipTruthOrDareCard(
     const remaining = state.skipsRemaining?.[playerKey] ?? 0;
     if (!state.cardType || remaining <= 0) return;
 
+    const section = resolveRoomSection(room);
     const isTruth = state.cardType === "truth";
     const { index, nextUsed } = pickUnusedCardIndex(
-      isTruth ? TRUTH_ITEMS : DARE_ITEMS,
+      isTruth ? getTruthItems(section) : getDareItems(section),
       isTruth ? state.usedTruth ?? [] : state.usedDare ?? [],
       Boolean(room.spicyMode)
     );
@@ -1521,10 +1574,10 @@ export async function submitMindMeldAnswer(
 
     let nextStats = getSafeSessionStats(room.sessionStats);
     if (bothAnswered) {
+      const items = getMindMeldItems(resolveRoomSection(room));
       const order = state.order?.length ? state.order : [0];
       const qIdx = order[(state.step ?? 0) % order.length] ?? 0;
-      const question =
-        MIND_MELD_ITEMS[qIdx]?.text ?? MIND_MELD_ITEMS[0].text;
+      const question = items[qIdx]?.text ?? items[0].text;
       nextStats = {
         totalRounds: nextStats.totalRounds + 1,
         compatibilityRounds: nextStats.compatibilityRounds + 1,

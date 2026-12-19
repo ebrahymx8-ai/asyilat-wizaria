@@ -9,15 +9,15 @@ import {
   Crown,
   Flame,
   HeartHandshake,
+  Layers,
   Link2,
-  Palette,
   RefreshCw,
   ShieldCheck,
   User,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
-import { ThemeSwitcher } from "@/components/ThemeSwitcher";
-import { DEFAULT_THEME, isValidTheme, type ThemeId } from "@/lib/themes";
+import { SectionSwitcher } from "@/components/SectionSwitcher";
+import { resolveRoomSection, type SectionId } from "@/lib/sections";
 import type { PlayerDoc, PlayerKey, RoomDoc } from "@/lib/types";
 
 const ONLINE_THRESHOLD_MS = 35_000;
@@ -27,10 +27,10 @@ interface RoomHeaderProps {
   room: RoomDoc;
   players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
   myKey: PlayerKey;
-  themeBusy?: boolean;
+  sectionBusy?: boolean;
   spicyBusy?: boolean;
   resyncing?: boolean;
-  onChangeTheme: (theme: ThemeId) => void;
+  onChangeSection: (section: SectionId) => void;
   onToggleSpicy?: (enabled: boolean) => void;
   onResync?: () => Promise<void> | void;
   onOpenSummary?: () => void;
@@ -58,10 +58,10 @@ export function RoomHeader({
   room,
   players,
   myKey,
-  themeBusy = false,
+  sectionBusy = false,
   spicyBusy = false,
   resyncing = false,
-  onChangeTheme,
+  onChangeSection,
   onToggleSpicy,
   onResync,
   onOpenSummary,
@@ -71,7 +71,6 @@ export function RoomHeader({
   const [justResynced, setJustResynced] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // Re-evaluate partner presence smoothly every 10 seconds
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 10_000);
     return () => window.clearInterval(id);
@@ -80,9 +79,7 @@ export function RoomHeader({
   const isHost = myKey === "p1";
   const hostDisplayName = players.p1?.name || room.hostName || "المضيف";
   const guestDisplayName = players.p2?.name || "بانتظار الضيف...";
-  const activeTheme: ThemeId = isValidTheme(room.theme)
-    ? room.theme
-    : DEFAULT_THEME;
+  const activeSection: SectionId = resolveRoomSection(room);
   const spicyActive = Boolean(room.spicyMode);
 
   const hostOnline = isPlayerOnline(players.p1, myKey === "p1", nowMs);
@@ -122,9 +119,9 @@ export function RoomHeader({
 
   return (
     <header className="cyber-card sticky top-2 z-30 space-y-2.5 rounded-2xl p-3 sm:p-3.5">
-      {/* Row 1: Compact Dynamic Logo + Role Badge + Exit */}
+      {/* Row 1: Compact Adaptive Logo + Role Badge + Exit */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--th-border-subtle)] pb-2.5">
-        <CyberLogo variant="compact" />
+        <CyberLogo variant="compact" sectionOverride={activeSection} />
 
         <div className="flex items-center gap-1.5">
           {/* Role Badge */}
@@ -162,7 +159,7 @@ export function RoomHeader({
         </div>
       </div>
 
-      {/* Row 2: Room Code & Quick Utility Controls (Copy, Link, Resync, Summary) */}
+      {/* Row 2: Room Code & Quick Utility Controls */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2.5 py-1">
           <span className="text-[10px] font-bold text-[var(--th-accent-text)] opacity-85">
@@ -308,25 +305,25 @@ export function RoomHeader({
         </div>
       </div>
 
-      {/* Row 4: Room Theme Switcher + Spicy Mode Level Control */}
+      {/* Row 4: Section Switcher (Couples / Boys / Girls) + Spicy Mode Level Control */}
       <div className="space-y-2 border-t border-[var(--th-border-subtle)] pt-2">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--th-text-muted)]">
-            <Palette className="h-3.5 w-3.5 text-[var(--th-p1)]" />
-            <span>ثيم الغرفة</span>
+            <Layers className="h-3.5 w-3.5 text-[var(--th-p1)]" />
+            <span>القسم</span>
           </span>
           <div className={isHost ? "flex-1 max-w-[260px]" : ""}>
-            <ThemeSwitcher
+            <SectionSwitcher
               compact
-              value={activeTheme}
-              disabled={themeBusy}
+              value={activeSection}
+              disabled={sectionBusy}
               readOnly={!isHost}
-              onChange={onChangeTheme}
+              onChange={onChangeSection}
             />
           </div>
         </div>
 
-        {/* Spicy Questions Pack Toggle (Host controls; Guest sees live indicator) */}
+        {/* Spicy Questions Pack Toggle */}
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--th-text-muted)]">
             <Flame className="h-3.5 w-3.5 text-[var(--th-p1)]" />

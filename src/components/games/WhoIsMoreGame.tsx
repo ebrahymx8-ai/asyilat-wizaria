@@ -8,7 +8,8 @@ import {
   HeartHandshake,
   Sparkles,
 } from "lucide-react";
-import { WHO_IS_MORE_ITEMS } from "@/lib/couplesData";
+import { getWhoIsMoreItems } from "@/lib/couplesData";
+import { resolveRoomSection } from "@/lib/sections";
 import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   nextWhoIsMoreQuestion,
@@ -36,10 +37,11 @@ export function WhoIsMoreGame({
   const isHost = myKey === "p1";
   const otherKey: PlayerKey = myKey === "p1" ? "p2" : "p1";
 
+  const items = getWhoIsMoreItems(resolveRoomSection(room));
   const order = state?.order ?? [0];
   const step = state?.step ?? 0;
   const questionIdx = order[step % order.length] ?? 0;
-  const questionItem = WHO_IS_MORE_ITEMS[questionIdx] ?? WHO_IS_MORE_ITEMS[0];
+  const questionItem = items[questionIdx] ?? items[0];
   const questionText = questionItem.text;
   const isSpicy = Boolean(questionItem.spicy);
 

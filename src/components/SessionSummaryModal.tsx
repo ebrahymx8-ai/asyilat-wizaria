@@ -14,7 +14,11 @@ import {
   X,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
-import { DEFAULT_THEME, isValidTheme, type ThemeId } from "@/lib/themes";
+import {
+  getSectionMeta,
+  resolveRoomSection,
+  type SectionId,
+} from "@/lib/sections";
 import type { RoomDoc, SharedHighlight } from "@/lib/types";
 
 interface SessionSummaryModalProps {
@@ -45,42 +49,42 @@ interface CanvasThemeColors {
   accentSoft: string;
 }
 
-const CANVAS_PALETTES: Record<ThemeId, CanvasThemeColors> = {
-  cyberpunk: {
-    bg: "#06060E",
-    card: "#0E0E1F",
-    cardAlt: "#14142B",
-    border: "#00F0FF",
-    text: "#F4F7FF",
-    muted: "#CBD5E1",
-    p1: "#FF007F",
-    p2: "#00F0FF",
-    accent: "#FCEE0A",
-    accentSoft: "rgba(252, 238, 10, 0.14)",
+const CANVAS_PALETTES: Record<SectionId, CanvasThemeColors> = {
+  couples: {
+    bg: "#18070C",
+    card: "#290C16",
+    cardAlt: "#3B1020",
+    border: "#FB7185",
+    text: "#FFF5F7",
+    muted: "#F5D0DA",
+    p1: "#E11D48",
+    p2: "#FB7185",
+    accent: "#FCD34D",
+    accentSoft: "rgba(252, 211, 77, 0.15)",
   },
-  pink_white: {
-    bg: "#FFF8FB",
+  boys: {
+    bg: "#F2F7FF",
     card: "#FFFFFF",
-    cardAlt: "#FFF1F7",
+    cardAlt: "#EAF2FF",
+    border: "#2563EB",
+    text: "#0B192C",
+    muted: "#283C57",
+    p1: "#1D4ED8",
+    p2: "#0284C7",
+    accent: "#0F295C",
+    accentSoft: "#FEF3C7",
+  },
+  girls: {
+    bg: "#FFF5FA",
+    card: "#FFFFFF",
+    cardAlt: "#FFF0F7",
     border: "#EC4899",
-    text: "#1F1622",
-    muted: "#53364B",
+    text: "#2B1424",
+    muted: "#59324D",
     p1: "#DB2777",
     p2: "#9D174D",
     accent: "#BE185D",
     accentSoft: "#FCE7F3",
-  },
-  royal_blue_white: {
-    bg: "#F6F9FF",
-    card: "#FFFFFF",
-    cardAlt: "#EFF6FF",
-    border: "#2563EB",
-    text: "#0F172A",
-    muted: "#334155",
-    p1: "#1D4ED8",
-    p2: "#0284C7",
-    accent: "#1E3A8A",
-    accentSoft: "#FEF9C3",
   },
 };
 
@@ -117,9 +121,8 @@ export function SessionSummaryModal({
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
-  const activeTheme: ThemeId = isValidTheme(room.theme)
-    ? room.theme
-    : DEFAULT_THEME;
+  const activeSection: SectionId = resolveRoomSection(room);
+  const sectionMeta = getSectionMeta(activeSection);
 
   const p1Score = room.scores?.p1 ?? 0;
   const p2Score = room.scores?.p2 ?? 0;
@@ -185,7 +188,7 @@ export function SessionSummaryModal({
 
   const formattedShareText = useMemo(() => {
     const lines: string[] = [
-      `✨ ملخص جلستنا في لعبة «أسئلة وزارية» ✨`,
+      `✨ ملخص جلستنا في «أسئلة وزارية» (${sectionMeta.label} ${sectionMeta.emoji}) ✨`,
       `👥 ${hostName} × ${guestName} (غرفة ${roomCode})`,
       ``,
       `💖 نسبة التوافق: ${compatibilityPercent}% (${matchCount} تطابق)`,
@@ -212,6 +215,8 @@ export function SessionSummaryModal({
 
     return lines.join("\n");
   }, [
+    sectionMeta.label,
+    sectionMeta.emoji,
     hostName,
     guestName,
     roomCode,
@@ -266,7 +271,7 @@ export function SessionSummaryModal({
         await document.fonts.ready;
       }
 
-      const palette = CANVAS_PALETTES[activeTheme];
+      const palette = CANVAS_PALETTES[activeSection];
       const canvas = document.createElement("canvas");
       canvas.width = 1080;
       canvas.height = 1350;
@@ -304,7 +309,7 @@ export function SessionSummaryModal({
       // Header Title
       ctx.fillStyle = palette.p1;
       ctx.font = '800 32px "Cairo", system-ui, sans-serif';
-      ctx.fillText("ملخص الجلسة الثنائية", 540, 134);
+      ctx.fillText(`ملخص الجلسة • ${sectionMeta.label}`, 540, 134);
 
       ctx.fillStyle = palette.text;
       ctx.font = '900 62px "Cairo", system-ui, sans-serif';

@@ -1,12 +1,12 @@
 {
-  "name": "أسئلة وزارية — لعبة ثنائية للمرتبطين",
+  "name": "أسئلة وزارية — لعبة أسئلة وتحديات ثنائية",
   "short_name": "أسئلة وزارية",
-  "description": "لعبة أسئلة وتحديات ثنائية لحظية للمرتبطين بأسلوب سايبر بنك",
+  "description": "لعبة أسئلة وتحديات لحظية بأقسام الكبلز والأولاد والبنات",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#06060E",
-  "theme_color": "#06060E",
+  "background_color": "#18070C",
+  "theme_color": "#18070C",
   "dir": "rtl",
   "lang": "ar",
   "icons": [

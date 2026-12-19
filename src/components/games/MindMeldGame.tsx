@@ -9,7 +9,8 @@ import {
   Send,
   Sparkles,
 } from "lucide-react";
-import { MIND_MELD_ITEMS } from "@/lib/couplesData";
+import { getMindMeldItems } from "@/lib/couplesData";
+import { resolveRoomSection } from "@/lib/sections";
 import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   awardMindMeldMatch,
@@ -40,10 +41,11 @@ export function MindMeldGame({
   const isHost = myKey === "p1";
   const otherKey: PlayerKey = myKey === "p1" ? "p2" : "p1";
 
+  const items = getMindMeldItems(resolveRoomSection(room));
   const order = state?.order ?? [0];
   const step = state?.step ?? 0;
   const questionIdx = order[step % order.length] ?? 0;
-  const questionItem = MIND_MELD_ITEMS[questionIdx] ?? MIND_MELD_ITEMS[0];
+  const questionItem = items[questionIdx] ?? items[0];
   const questionText = questionItem.text;
   const isSpicy = Boolean(questionItem.spicy);
 

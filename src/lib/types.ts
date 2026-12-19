@@ -1,5 +1,5 @@
 import type { Timestamp } from "firebase/firestore";
-import type { ThemeId } from "./themes";
+import type { SectionId } from "./sections";
 
 export type PlayerKey = "p1" | "p2";
 export type PlayerRole = "host" | "guest";
@@ -138,7 +138,9 @@ export interface RoomDoc {
   guestCode: string;
   status: RoomStatus;
   mode: GameMode;
-  theme?: ThemeId;
+  section?: SectionId;
+  /** Legacy field preserved for backward compatibility with older rooms */
+  theme?: string;
   spicyMode?: boolean;
   currentTurn: PlayerKey;
   scores: RoomScores;

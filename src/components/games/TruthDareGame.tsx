@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { RoundTimer } from "@/components/RoundTimer";
 import { SpicyBadge } from "@/components/SpicyBadge";
-import { DARE_ITEMS, TRUTH_ITEMS } from "@/lib/couplesData";
+import { getDareItems, getTruthItems } from "@/lib/couplesData";
+import { resolveRoomSection } from "@/lib/sections";
 import {
   completeTruthOrDareCard,
   drawTruthOrDareCard,
@@ -46,12 +47,15 @@ export function TruthDareGame({
   const p1Skips = state?.skipsRemaining?.p1 ?? 2;
   const p2Skips = state?.skipsRemaining?.p2 ?? 2;
 
+  const section = resolveRoomSection(room);
+  const truthItems = getTruthItems(section);
+  const dareItems = getDareItems(section);
   const hasCard = state?.cardType !== null && state?.cardIndex !== null;
   const activeItem =
     state?.cardType === "truth" && state.cardIndex !== null
-      ? TRUTH_ITEMS[state.cardIndex] ?? TRUTH_ITEMS[0]
+      ? truthItems[state.cardIndex] ?? truthItems[0]
       : state?.cardType === "dare" && state.cardIndex !== null
-      ? DARE_ITEMS[state.cardIndex] ?? DARE_ITEMS[0]
+      ? dareItems[state.cardIndex] ?? dareItems[0]
       : null;
   const cardText = activeItem?.text ?? null;
   const isSpicy = Boolean(activeItem?.spicy);

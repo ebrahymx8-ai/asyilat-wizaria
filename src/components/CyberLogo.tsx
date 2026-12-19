@@ -1,18 +1,26 @@
 "use client";
 
 import React, { useId } from "react";
+import { useSection } from "@/components/SectionProvider";
+import { getSectionMeta, type SectionId } from "@/lib/sections";
 
 interface CyberLogoProps {
   compact?: boolean;
   variant?: "hero" | "compact";
+  sectionOverride?: SectionId;
   className?: string;
 }
 
 export function CyberLogo({
   compact = false,
   variant,
+  sectionOverride,
   className = "",
 }: CyberLogoProps) {
+  const { section: ctxSection } = useSection();
+  const activeSection = sectionOverride ?? ctxSection;
+  const meta = getSectionMeta(activeSection);
+
   const uid = useId().replace(/:/g, "");
   const isCompact = variant ? variant === "compact" : compact;
   const frameGradId = `aw-frame-${uid}`;
@@ -30,7 +38,11 @@ export function CyberLogo({
             }}
             aria-hidden="true"
           />
-          <LogoMarkSvg frameGradId={frameGradId} qGradId={qGradId} />
+          <LogoMarkSvg
+            section={activeSection}
+            frameGradId={frameGradId}
+            qGradId={qGradId}
+          />
         </div>
         <div className="flex flex-col text-right leading-none">
           <span className="text-sm font-black tracking-tight text-[var(--th-text)]">
@@ -46,7 +58,7 @@ export function CyberLogo({
             </span>
           </span>
           <span className="mt-0.5 text-[9px] font-bold text-[var(--th-text-muted)]">
-            تحدي ثنائي
+            {meta.label} {meta.emoji}
           </span>
         </div>
       </div>
@@ -67,7 +79,11 @@ export function CyberLogo({
           }}
           aria-hidden="true"
         />
-        <LogoMarkSvg frameGradId={frameGradId} qGradId={qGradId} />
+        <LogoMarkSvg
+          section={activeSection}
+          frameGradId={frameGradId}
+          qGradId={qGradId}
+        />
       </div>
 
       {/* Bold Arabic Wordmark */}
@@ -84,28 +100,25 @@ export function CyberLogo({
         </span>
       </h1>
 
-      {/* Duo Tagline Pill */}
+      {/* Section Tagline Pill */}
       <div className="mt-2.5 inline-flex items-center gap-2 rounded-full border border-[var(--th-border)] bg-[var(--th-surface)] px-3.5 py-1 shadow-xs">
-        <span
-          className="h-2 w-2 rounded-full"
-          style={{ backgroundColor: "var(--th-logo-p1)" }}
-        />
-        <span className="text-[11px] font-extrabold tracking-wide text-[var(--th-text-secondary)]">
-          بطاقات أسئلة وتحديات ثنائية لحظية
+        <span aria-hidden="true" className="text-xs">
+          {meta.emoji}
         </span>
-        <span
-          className="h-2 w-2 rounded-full"
-          style={{ backgroundColor: "var(--th-logo-p2)" }}
-        />
+        <span className="text-[11px] font-extrabold tracking-wide text-[var(--th-text-secondary)]">
+          {meta.tagline}
+        </span>
       </div>
     </div>
   );
 }
 
 function LogoMarkSvg({
+  section,
   frameGradId,
   qGradId,
 }: {
+  section: SectionId;
   frameGradId: string;
   qGradId: string;
 }) {
@@ -143,7 +156,6 @@ function LogoMarkSvg({
           }}
           strokeWidth="4"
         />
-        {/* Subtle partner card signal lines */}
         <line
           x1="78"
           y1="30"
@@ -198,11 +210,31 @@ function LogoMarkSvg({
           fill="none"
         />
 
-        {/* Heart-Spark Question Dot (Romantic Duo Touch) */}
-        <path
-          d="M 56 97 L 48 89.5 C 44.8 86.4 44.8 81.6 48.3 79.4 C 51 77.7 54.3 78.8 56 81.6 C 57.7 78.8 61 77.7 63.7 79.4 C 67.2 81.6 67.2 86.4 64 89.5 Z"
-          style={{ fill: "var(--th-logo-accent)" }}
-        />
+        {/* Section-Adaptive Accent Dot under Question Mark */}
+        {section === "boys" ? (
+          /* Sharp Youth Lightning / Diamond Spark for Boys */
+          <polygon
+            points="58,77 48,89 55,89 53,99 64,86 57,86"
+            style={{ fill: "var(--th-logo-accent)" }}
+          />
+        ) : section === "girls" ? (
+          /* Cute Mini Pink Teddy Bear Head for Girls */
+          <g>
+            <circle cx="49" cy="82" r="4" style={{ fill: "var(--th-logo-p2)" }} />
+            <circle cx="63" cy="82" r="4" style={{ fill: "var(--th-logo-p2)" }} />
+            <circle cx="56" cy="89" r="8.2" style={{ fill: "var(--th-logo-accent)" }} />
+            <ellipse cx="56" cy="91.5" rx="3.8" ry="2.8" fill="#FCE7F3" />
+            <circle cx="53.3" cy="87.5" r="1.1" fill="#FFFFFF" />
+            <circle cx="58.7" cy="87.5" r="1.1" fill="#FFFFFF" />
+            <circle cx="56" cy="90.6" r="1.2" style={{ fill: "var(--th-logo-p1)" }} />
+          </g>
+        ) : (
+          /* Oud Crimson Romantic Heart Dot for Couples */
+          <path
+            d="M 56 97 L 48 89.5 C 44.8 86.4 44.8 81.6 48.3 79.4 C 51 77.7 54.3 78.8 56 81.6 C 57.7 78.8 61 77.7 63.7 79.4 C 67.2 81.6 67.2 86.4 64 89.5 Z"
+            style={{ fill: "var(--th-logo-accent)" }}
+          />
+        )}
 
         {/* Corner Duo Connection Dots */}
         <circle cx="32" cy="102" r="3.2" style={{ fill: "var(--th-logo-p1)" }} />

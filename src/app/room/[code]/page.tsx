@@ -19,7 +19,7 @@ import { RoomHeader } from "@/components/RoomHeader";
 import { WaitingRoom } from "@/components/WaitingRoom";
 import { GameMenu } from "@/components/GameMenu";
 import { SessionSummaryModal } from "@/components/SessionSummaryModal";
-import { useTheme } from "@/components/ThemeProvider";
+import { useSection } from "@/components/SectionProvider";
 import { XoGame } from "@/components/games/XoGame";
 import { WhoIsMoreGame } from "@/components/games/WhoIsMoreGame";
 import { WouldYouRatherGame } from "@/components/games/WouldYouRatherGame";
@@ -40,9 +40,9 @@ import {
   subscribeToPlayers,
   subscribeToRoom,
   toggleRoomSpicyMode,
-  updateRoomTheme,
+  updateRoomSection,
 } from "@/lib/gameService";
-import { DEFAULT_THEME, isValidTheme, type ThemeId } from "@/lib/themes";
+import { resolveRoomSection, type SectionId } from "@/lib/sections";
 import type { GameMode, PlayerDoc, RoomDoc, RoomSession } from "@/lib/types";
 
 const SKIPPABLE_MODES: GameMode[] = [
@@ -55,7 +55,7 @@ const SKIPPABLE_MODES: GameMode[] = [
 export default function RoomPage() {
   const params = useParams<{ code: string }>();
   const router = useRouter();
-  const { setTheme } = useTheme();
+  const { setSection } = useSection();
   const roomCode = typeof params?.code === "string" ? params.code.trim() : "";
 
   const [session, setSession] = useState<RoomSession | null>(null);
@@ -73,12 +73,11 @@ export default function RoomPage() {
   const [guestJoinName, setGuestJoinName] = useState("");
   const [joining, setJoining] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [themeBusy, setThemeBusy] = useState(false);
+  const [sectionBusy, setSectionBusy] = useState(false);
   const [spicyBusy, setSpicyBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Load stored role session for this room code
   useEffect(() => {
     if (!roomCode) return;
     const saved = loadRoomSession(roomCode);
@@ -86,7 +85,7 @@ export default function RoomPage() {
     setSessionChecked(true);
   }, [roomCode]);
 
-  // Realtime Firestore listeners (re-subscribed cleanly on manual resync)
+  // Realtime Firestore listeners
   useEffect(() => {
     if (!roomCode || !isFirebaseConfigured) return;
 
@@ -122,12 +121,15 @@ export default function RoomPage() {
     };
   }, [roomCode, listenerVersion]);
 
-  // Periodic Presence Heartbeat (lastSeen) while inside the room
+  // Periodic Presence Heartbeat (lastSeen)
   useEffect(() => {
     if (!roomCode || !session || !isFirebaseConfigured) return;
 
     const pulse = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
         return;
       }
       void sendPlayerHeartbeat(roomCode, session.playerKey).catch(() => {
@@ -154,14 +156,13 @@ export default function RoomPage() {
     }
   }, [room?.summaryOpen]);
 
-  // Sync room theme from Firestore instantaneously to both Host & Guest
+  // Sync room section (visuals + questions) instantaneously to both Host & Guest
+  // Legacy rooms without `section` resolve safely to `couples`.
   useEffect(() => {
     if (!room) return;
-    const syncedTheme: ThemeId = isValidTheme(room.theme)
-      ? room.theme
-      : DEFAULT_THEME;
-    setTheme(syncedTheme, true);
-  }, [room, setTheme]);
+    const syncedSection = resolveRoomSection(room);
+    setSection(syncedSection, true);
+  }, [room, setSection]);
 
   async function handleDirectGuestJoin(e: React.FormEvent) {
     e.preventDefault();
@@ -184,18 +185,18 @@ export default function RoomPage() {
     }
   }
 
-  async function handleChangeTheme(nextTheme: ThemeId) {
-    if (!session || session.playerKey !== "p1" || themeBusy) return;
-    setTheme(nextTheme, true);
-    setThemeBusy(true);
+  async function handleChangeSection(nextSection: SectionId) {
+    if (!session || session.playerKey !== "p1" || sectionBusy) return;
+    setSection(nextSection, true);
+    setSectionBusy(true);
     try {
-      await updateRoomTheme(roomCode, nextTheme);
+      await updateRoomSection(roomCode, nextSection);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "تعذر تحديث ثيم الغرفة حالياً."
+        err instanceof Error ? err.message : "تعذر تغيير قسم الغرفة حالياً."
       );
     } finally {
-      setThemeBusy(false);
+      setSectionBusy(false);
     }
   }
 
@@ -301,7 +302,6 @@ export default function RoomPage() {
     }
   }
 
-  // Firebase not configured state
   if (!isFirebaseConfigured) {
     return (
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-4 py-10 text-center">
@@ -326,7 +326,6 @@ export default function RoomPage() {
     );
   }
 
-  // Room not found state
   if (roomNotFound) {
     return (
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-4 py-10 text-center">
@@ -351,7 +350,6 @@ export default function RoomPage() {
     );
   }
 
-  // Initial loading
   if (!sessionChecked || !room) {
     return (
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-4 py-10 text-center">
@@ -364,12 +362,13 @@ export default function RoomPage() {
     );
   }
 
-  // Direct link visitor without local session -> quick Guest Join Card
+  const activeSection = resolveRoomSection(room);
+
   if (!session) {
     return (
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-8">
         <div className="mb-6 flex justify-center">
-          <CyberLogo variant="compact" />
+          <CyberLogo variant="compact" sectionOverride={activeSection} />
         </div>
 
         <section className="cyber-card rounded-3xl p-6 space-y-4 animate-fade-in-up">
@@ -450,16 +449,16 @@ export default function RoomPage() {
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3.5 px-3.5 py-3 pb-8">
-      {/* Sticky Live HUD Header with Presence, Resync, Summary, Compact Logo & Theme Switcher */}
+      {/* Sticky Live HUD Header with Adaptive Logo, Section Switcher, Spicy Pack, Presence & Resync */}
       <RoomHeader
         roomCode={roomCode}
         room={room}
         players={players}
         myKey={session.playerKey}
-        themeBusy={themeBusy}
+        sectionBusy={sectionBusy}
         spicyBusy={spicyBusy}
         resyncing={resyncing}
-        onChangeTheme={handleChangeTheme}
+        onChangeSection={handleChangeSection}
         onToggleSpicy={handleToggleSpicyMode}
         onResync={handleResyncRoom}
         onOpenSummary={() => void handleOpenSummary(false)}
@@ -472,7 +471,7 @@ export default function RoomPage() {
         </div>
       )}
 
-      {/* Host-only In-Game Controls Bar (Skip Question, Reset Round, Back to Menu) */}
+      {/* Host-only In-Game Controls Bar */}
       {!isWaitingForGuest && room.mode !== "menu" && isHost && (
         <div className="cyber-card flex flex-wrap items-center justify-between gap-2 rounded-2xl border-[var(--th-p1-border)] p-2">
           <div className="flex items-center gap-1.5 pr-1 text-[11px] font-bold text-[var(--th-p1-text)]">
@@ -528,7 +527,6 @@ export default function RoomPage() {
             onSelectGame={handleSelectGame}
           />
 
-          {/* Summary Card Trigger inside Menu */}
           <button
             type="button"
             onClick={() => void handleOpenSummary(isHost)}
@@ -536,9 +534,7 @@ export default function RoomPage() {
           >
             <Award className="h-5 w-5" />
             <span>
-              {isHost
-                ? "عرض ملخص الجلسة للطرفين"
-                : "عرض ملخص الجلسة"}
+              {isHost ? "عرض ملخص الجلسة للطرفين" : "عرض ملخص الجلسة"}
             </span>
           </button>
         </div>

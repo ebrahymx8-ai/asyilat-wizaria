@@ -5,100 +5,176 @@
 }
 
 /* =========================================================
-   Theme 1: Cyberpunk (Default — Deep Carbon + Neon Glow)
+   Section 1: Couples (قسم الكبلز — Default)
+   أحمر عودي فاخر مع قلوب ولمسات ثنائية رومانسية وجريئة
    ========================================================= */
 :root,
-[data-theme="cyberpunk"] {
+[data-section="couples"] {
   color-scheme: dark;
 
-  --th-bg: #06060e;
-  --th-surface: rgba(14, 14, 31, 0.9);
-  --th-surface-solid: #0e0e1f;
-  --th-surface-alt: rgba(6, 6, 14, 0.88);
-  --th-surface-muted: rgba(255, 255, 255, 0.05);
+  --th-bg: #18070c;
+  --th-surface: rgba(41, 12, 22, 0.92);
+  --th-surface-solid: #290c16;
+  --th-surface-alt: rgba(24, 7, 12, 0.88);
+  --th-surface-muted: rgba(255, 228, 236, 0.07);
 
-  --th-border: rgba(0, 240, 255, 0.24);
-  --th-border-subtle: rgba(255, 255, 255, 0.12);
+  --th-border: rgba(244, 63, 94, 0.34);
+  --th-border-subtle: rgba(253, 164, 175, 0.18);
 
-  --th-text: #f4f7ff;
-  --th-text-secondary: #cbd5e1;
-  --th-text-muted: #94a3b8;
-  --th-placeholder: #64748b;
+  --th-text: #fff5f7;
+  --th-text-secondary: #f5d0da;
+  --th-text-muted: #cfa0ae;
+  --th-placeholder: #9f6d7c;
 
-  /* Host (p1) - Neon Pink */
-  --th-p1: #ff007f;
-  --th-p1-strong: #d9006c;
-  --th-p1-soft: rgba(255, 0, 127, 0.14);
-  --th-p1-soft-strong: rgba(255, 0, 127, 0.24);
-  --th-p1-border: rgba(255, 0, 127, 0.48);
-  --th-p1-text: #ff4da6;
-  --th-p1-banner-text: #fbcfe8;
+  /* Host (p1) - Oud Crimson */
+  --th-p1: #e11d48;
+  --th-p1-strong: #9f1239;
+  --th-p1-soft: rgba(225, 29, 72, 0.18);
+  --th-p1-soft-strong: rgba(225, 29, 72, 0.32);
+  --th-p1-border: rgba(251, 113, 133, 0.55);
+  --th-p1-text: #fda4af;
+  --th-p1-banner-text: #ffe4e6;
   --th-p1-on: #ffffff;
 
-  /* Guest (p2) - Electric Cyan */
-  --th-p2: #00f0ff;
-  --th-p2-strong: #00c2d6;
-  --th-p2-soft: rgba(0, 240, 255, 0.12);
-  --th-p2-soft-strong: rgba(0, 240, 255, 0.22);
-  --th-p2-border: rgba(0, 240, 255, 0.45);
-  --th-p2-text: #00f0ff;
-  --th-p2-banner-text: #cffafe;
-  --th-p2-on: #06060e;
+  /* Guest (p2) - Warm Rose Coral */
+  --th-p2: #fb7185;
+  --th-p2-strong: #f43f5e;
+  --th-p2-soft: rgba(251, 113, 133, 0.16);
+  --th-p2-soft-strong: rgba(251, 113, 133, 0.28);
+  --th-p2-border: rgba(253, 164, 175, 0.5);
+  --th-p2-text: #fecdd3;
+  --th-p2-banner-text: #fff1f2;
+  --th-p2-on: #1f070e;
 
-  /* Scores / Counters / Room Code - Cyberpunk Yellow */
-  --th-accent: #fcee0a;
-  --th-accent-soft: rgba(252, 238, 10, 0.12);
-  --th-accent-border: rgba(252, 238, 10, 0.48);
-  --th-accent-text: #fcee0a;
-  --th-accent-on: #06060e;
+  /* Scores / Counters / Room Code - Champagne Gold */
+  --th-accent: #fcd34d;
+  --th-accent-soft: rgba(252, 211, 77, 0.14);
+  --th-accent-border: rgba(252, 211, 77, 0.52);
+  --th-accent-text: #fde68a;
+  --th-accent-on: #1f070e;
 
   /* Logo palette */
-  --th-logo-fill: #0e0e1f;
-  --th-logo-back-fill: #171636;
-  --th-logo-p1: #ff007f;
-  --th-logo-p2: #00f0ff;
-  --th-logo-accent: #fcee0a;
-  --th-logo-q-1: #ff007f;
-  --th-logo-q-2: #00f0ff;
+  --th-logo-fill: #290c16;
+  --th-logo-back-fill: #4c0f22;
+  --th-logo-p1: #e11d48;
+  --th-logo-p2: #fb7185;
+  --th-logo-accent: #fcd34d;
+  --th-logo-q-1: #fda4af;
+  --th-logo-q-2: #fcd34d;
 
   /* Shadows & Effects */
-  --th-card-shadow: 0 0 24px rgba(0, 240, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --th-glow-p1: 0 0 18px rgba(255, 0, 127, 0.36), 0 0 34px rgba(255, 0, 127, 0.14);
-  --th-glow-p2: 0 0 18px rgba(0, 240, 255, 0.34), 0 0 34px rgba(0, 240, 255, 0.14);
-  --th-glow-accent: 0 0 18px rgba(252, 238, 10, 0.28), 0 0 32px rgba(252, 238, 10, 0.12);
-  --th-text-glow-p1: 0 0 14px rgba(255, 0, 127, 0.7);
-  --th-text-glow-p2: 0 0 14px rgba(0, 240, 255, 0.7);
-  --th-text-glow-accent: 0 0 14px rgba(252, 238, 10, 0.65);
+  --th-card-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 228, 236, 0.08);
+  --th-glow-p1: 0 0 22px rgba(225, 29, 72, 0.36);
+  --th-glow-p2: 0 0 20px rgba(251, 113, 133, 0.28);
+  --th-glow-accent: 0 0 20px rgba(252, 211, 77, 0.26);
+  --th-text-glow-p1: 0 0 14px rgba(225, 29, 72, 0.65);
+  --th-text-glow-p2: 0 0 14px rgba(251, 113, 133, 0.55);
+  --th-text-glow-accent: 0 0 14px rgba(252, 211, 77, 0.55);
 
+  /* Oud Crimson Ambient Glow + Subtle Romantic Hearts Pattern */
   --th-bg-pattern:
-    radial-gradient(circle at 15% 12%, rgba(255, 0, 127, 0.14), transparent 36%),
-    radial-gradient(circle at 85% 18%, rgba(0, 240, 255, 0.13), transparent 38%),
-    radial-gradient(circle at 50% 92%, rgba(252, 238, 10, 0.06), transparent 40%),
-    linear-gradient(rgba(0, 240, 255, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 0, 127, 0.04) 1px, transparent 1px);
-  --th-bg-size: 100% 100%, 100% 100%, 100% 100%, 34px 34px, 34px 34px;
-  --th-scanline-opacity: 1;
+    radial-gradient(circle at 14% 10%, rgba(225, 29, 72, 0.26), transparent 42%),
+    radial-gradient(circle at 86% 18%, rgba(159, 18, 57, 0.24), transparent 42%),
+    radial-gradient(circle at 50% 92%, rgba(252, 211, 77, 0.09), transparent 45%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cg fill='none'%3E%3Cpath d='M28 36 L19 27.5 C15.8 24.4 15.8 19.6 19.2 17.4 C22 15.6 25.6 16.8 28 20 C30.4 16.8 34 15.6 36.8 17.4 C40.2 19.6 40.2 24.4 37 27.5 Z' fill='%23FB7185' fill-opacity='0.09'/%3E%3Cpath d='M74 78 L67 71.5 C64.5 69.2 64.5 65.5 67.2 63.8 C69.4 62.4 72.2 63.3 74 65.8 C75.8 63.3 78.6 62.4 80.8 63.8 C83.5 65.5 83.5 69.2 81 71.5 Z' stroke='%23FCD34D' stroke-opacity='0.11' stroke-width='1.5'/%3E%3Ccircle cx='76' cy='24' r='2' fill='%23FDA4AF' fill-opacity='0.14'/%3E%3Ccircle cx='22' cy='76' r='1.8' fill='%23FCD34D' fill-opacity='0.12'/%3E%3C/g%3E%3C/svg%3E");
+  --th-bg-size: 100% 100%, 100% 100%, 100% 100%, 96px 96px;
 }
 
 /* =========================================================
-   Theme 2: Pink & White (بنك وأبيض — Soft Rose + Crisp Dark Ink)
+   Section 2: Boys (قسم الأولاد)
+   أزرق واضح وحديث بطابع شبابي سعودي/خليجي نظيف
    ========================================================= */
-[data-theme="pink_white"] {
+[data-section="boys"] {
   color-scheme: light;
 
-  --th-bg: #fff8fb;
+  --th-bg: #f2f7ff;
   --th-surface: rgba(255, 255, 255, 0.96);
   --th-surface-solid: #ffffff;
-  --th-surface-alt: #fff1f7;
+  --th-surface-alt: #eaf2ff;
+  --th-surface-muted: #dbeafe;
+
+  --th-border: rgba(37, 99, 235, 0.28);
+  --th-border-subtle: rgba(37, 99, 235, 0.2);
+
+  --th-text: #0b192c;
+  --th-text-secondary: #283c57;
+  --th-text-muted: #4b6280;
+  --th-placeholder: #6c829e;
+
+  /* Host (p1) - Modern Cobalt Blue */
+  --th-p1: #1d4ed8;
+  --th-p1-strong: #1e40af;
+  --th-p1-soft: #dbeafe;
+  --th-p1-soft-strong: #bfdbfe;
+  --th-p1-border: #2563eb;
+  --th-p1-text: #1d4ed8;
+  --th-p1-banner-text: #1e3a8a;
+  --th-p1-on: #ffffff;
+
+  /* Guest (p2) - Electric Sky Blue */
+  --th-p2: #0284c7;
+  --th-p2-strong: #0369a1;
+  --th-p2-soft: #e0f2fe;
+  --th-p2-soft-strong: #bae6fd;
+  --th-p2-border: #0284c7;
+  --th-p2-text: #0369a1;
+  --th-p2-banner-text: #0c4a6e;
+  --th-p2-on: #ffffff;
+
+  /* Scores / Counters / Room Code - Crisp Navy + Amber-Blue Highlight */
+  --th-accent: #0f295c;
+  --th-accent-soft: #fef3c7;
+  --th-accent-border: #d97706;
+  --th-accent-text: #0f295c;
+  --th-accent-on: #ffffff;
+
+  /* Logo palette */
+  --th-logo-fill: #ffffff;
+  --th-logo-back-fill: #dbeafe;
+  --th-logo-p1: #1d4ed8;
+  --th-logo-p2: #0284c7;
+  --th-logo-accent: #f59e0b;
+  --th-logo-q-1: #1d4ed8;
+  --th-logo-q-2: #0284c7;
+
+  /* Shadows & Effects */
+  --th-card-shadow: 0 10px 28px rgba(29, 78, 216, 0.09), 0 2px 6px rgba(11, 25, 44, 0.04);
+  --th-glow-p1: 0 8px 20px rgba(29, 78, 216, 0.24);
+  --th-glow-p2: 0 8px 20px rgba(2, 132, 199, 0.22);
+  --th-glow-accent: 0 8px 20px rgba(15, 41, 92, 0.16);
+  --th-text-glow-p1: none;
+  --th-text-glow-p2: none;
+  --th-text-glow-accent: none;
+
+  /* Clean Modern Geometric Youth Grid */
+  --th-bg-pattern:
+    radial-gradient(circle at 14% 8%, rgba(37, 99, 235, 0.15), transparent 42%),
+    radial-gradient(circle at 86% 16%, rgba(2, 132, 199, 0.14), transparent 42%),
+    radial-gradient(circle at 50% 94%, rgba(59, 130, 246, 0.1), transparent 45%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg stroke='%232563EB' stroke-opacity='0.065' stroke-width='1' fill='none'%3E%3Cpath d='M0 32 H64 M32 0 V64'/%3E%3Cpolygon points='32,26 38,32 32,38 26,32' stroke='%230284C7' stroke-opacity='0.08'/%3E%3C/g%3E%3C/svg%3E");
+  --th-bg-size: 100% 100%, 100% 100%, 100% 100%, 64px 64px;
+}
+
+/* =========================================================
+   Section 3: Girls (قسم البنات)
+   وردي ناعم مع خلفية دباديب بنكية لطيفة ووضوح عالٍ للنصوص
+   ========================================================= */
+[data-section="girls"] {
+  color-scheme: light;
+
+  --th-bg: #fff5fa;
+  --th-surface: rgba(255, 255, 255, 0.94);
+  --th-surface-solid: #ffffff;
+  --th-surface-alt: #fff0f7;
   --th-surface-muted: #fce7f3;
 
-  --th-border: rgba(236, 72, 153, 0.32);
+  --th-border: rgba(236, 72, 153, 0.34);
   --th-border-subtle: rgba(244, 114, 182, 0.32);
 
-  --th-text: #1f1622;
-  --th-text-secondary: #53364b;
-  --th-text-muted: #7c5671;
-  --th-placeholder: #a47e98;
+  --th-text: #2b1424;
+  --th-text-secondary: #59324d;
+  --th-text-muted: #845475;
+  --th-placeholder: #ab7b9b;
 
   /* Host (p1) - Rich Pink */
   --th-p1: #db2777;
@@ -110,17 +186,17 @@
   --th-p1-banner-text: #831843;
   --th-p1-on: #ffffff;
 
-  /* Guest (p2) - Contrasting Deep Berry / Soft Pink Accents */
+  /* Guest (p2) - Contrasting Deep Rose Berry */
   --th-p2: #9d174d;
   --th-p2-strong: #831843;
   --th-p2-soft: #fdf2f8;
-  --th-p2-soft-strong: #f9d8ea;
+  --th-p2-soft-strong: #f9d5e8;
   --th-p2-border: #f472b6;
   --th-p2-text: #9d174d;
   --th-p2-banner-text: #500724;
   --th-p2-on: #ffffff;
 
-  /* Scores / Counters / Room Code - Clear Berry Pink */
+  /* Scores / Counters / Room Code - Berry Pink */
   --th-accent: #be185d;
   --th-accent-soft: #fce7f3;
   --th-accent-border: #ec4899;
@@ -137,97 +213,21 @@
   --th-logo-q-2: #9d174d;
 
   /* Shadows & Effects */
-  --th-card-shadow: 0 10px 28px rgba(219, 39, 119, 0.09), 0 2px 6px rgba(31, 22, 34, 0.04);
-  --th-glow-p1: 0 8px 20px rgba(219, 39, 119, 0.26);
-  --th-glow-p2: 0 8px 20px rgba(157, 23, 77, 0.22);
-  --th-glow-accent: 0 8px 20px rgba(190, 24, 93, 0.22);
+  --th-card-shadow: 0 10px 28px rgba(219, 39, 119, 0.1), 0 2px 6px rgba(43, 20, 36, 0.04);
+  --th-glow-p1: 0 8px 20px rgba(219, 39, 119, 0.25);
+  --th-glow-p2: 0 8px 20px rgba(157, 23, 77, 0.2);
+  --th-glow-accent: 0 8px 20px rgba(190, 24, 93, 0.2);
   --th-text-glow-p1: none;
   --th-text-glow-p2: none;
   --th-text-glow-accent: none;
 
+  /* Soft Pink Ambient Glow + Cute Pink Teddy Bears & Sparkles Wallpaper Pattern */
   --th-bg-pattern:
     radial-gradient(circle at 12% 10%, rgba(244, 114, 182, 0.22), transparent 40%),
-    radial-gradient(circle at 88% 16%, rgba(236, 72, 153, 0.16), transparent 42%),
-    radial-gradient(circle at 50% 94%, rgba(251, 207, 232, 0.45), transparent 45%),
-    linear-gradient(rgba(236, 72, 153, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(244, 114, 182, 0.045) 1px, transparent 1px);
-  --th-bg-size: 100% 100%, 100% 100%, 100% 100%, 34px 34px, 34px 34px;
-  --th-scanline-opacity: 0;
-}
-
-/* =========================================================
-   Theme 3: Royal Blue & White (أزرق ملكي وأبيض)
-   ========================================================= */
-[data-theme="royal_blue_white"] {
-  color-scheme: light;
-
-  --th-bg: #f6f9ff;
-  --th-surface: rgba(255, 255, 255, 0.96);
-  --th-surface-solid: #ffffff;
-  --th-surface-alt: #eff6ff;
-  --th-surface-muted: #e0edff;
-
-  --th-border: rgba(37, 99, 235, 0.3);
-  --th-border-subtle: rgba(37, 99, 235, 0.22);
-
-  --th-text: #0f172a;
-  --th-text-secondary: #334155;
-  --th-text-muted: #475569;
-  --th-placeholder: #64748b;
-
-  /* Host (p1) - Royal Blue */
-  --th-p1: #1d4ed8;
-  --th-p1-strong: #1e40af;
-  --th-p1-soft: #dbeafe;
-  --th-p1-soft-strong: #bfdbfe;
-  --th-p1-border: #2563eb;
-  --th-p1-text: #1d4ed8;
-  --th-p1-banner-text: #1e3a8a;
-  --th-p1-on: #ffffff;
-
-  /* Guest (p2) - Clear Sky Blue */
-  --th-p2: #0284c7;
-  --th-p2-strong: #0369a1;
-  --th-p2-soft: #e0f2fe;
-  --th-p2-soft-strong: #bae6fd;
-  --th-p2-border: #0284c7;
-  --th-p2-text: #0369a1;
-  --th-p2-banner-text: #0c4a6e;
-  --th-p2-on: #ffffff;
-
-  /* Scores / Counters / Room Code - Deep Royal Navy + Subtle Gold Tint */
-  --th-accent: #1e3a8a;
-  --th-accent-soft: #fef9c3;
-  --th-accent-border: #ca8a04;
-  --th-accent-text: #1e3a8a;
-  --th-accent-on: #ffffff;
-
-  /* Logo palette */
-  --th-logo-fill: #ffffff;
-  --th-logo-back-fill: #e0f2fe;
-  --th-logo-p1: #1d4ed8;
-  --th-logo-p2: #0284c7;
-  --th-logo-accent: #f59e0b;
-  --th-logo-q-1: #1d4ed8;
-  --th-logo-q-2: #0284c7;
-
-  /* Shadows & Effects */
-  --th-card-shadow: 0 10px 28px rgba(29, 78, 216, 0.09), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --th-glow-p1: 0 8px 20px rgba(29, 78, 216, 0.25);
-  --th-glow-p2: 0 8px 20px rgba(2, 132, 199, 0.24);
-  --th-glow-accent: 0 8px 20px rgba(30, 58, 138, 0.2);
-  --th-text-glow-p1: none;
-  --th-text-glow-p2: none;
-  --th-text-glow-accent: none;
-
-  --th-bg-pattern:
-    radial-gradient(circle at 14% 10%, rgba(37, 99, 235, 0.14), transparent 40%),
-    radial-gradient(circle at 86% 16%, rgba(2, 132, 199, 0.14), transparent 42%),
-    radial-gradient(circle at 50% 94%, rgba(250, 204, 21, 0.12), transparent 42%),
-    linear-gradient(rgba(37, 99, 235, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(2, 132, 199, 0.045) 1px, transparent 1px);
-  --th-bg-size: 100% 100%, 100% 100%, 100% 100%, 34px 34px, 34px 34px;
-  --th-scanline-opacity: 0;
+    radial-gradient(circle at 88% 18%, rgba(236, 72, 153, 0.16), transparent 42%),
+    radial-gradient(circle at 50% 94%, rgba(251, 207, 232, 0.42), transparent 45%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none'%3E%3Cg opacity='0.14' transform='translate(14,12)'%3E%3Ccircle cx='12' cy='11' r='6.5' fill='%23EC4899'/%3E%3Ccircle cx='32' cy='11' r='6.5' fill='%23EC4899'/%3E%3Ccircle cx='12' cy='11' r='3.2' fill='%23FBCFE8'/%3E%3Ccircle cx='32' cy='11' r='3.2' fill='%23FBCFE8'/%3E%3Ccircle cx='22' cy='23' r='13.5' fill='%23F472B6'/%3E%3Cellipse cx='22' cy='27' rx='6.2' ry='4.8' fill='%23FCE7F3'/%3E%3Ccircle cx='17.5' cy='20.5' r='1.7' fill='%23831843'/%3E%3Ccircle cx='26.5' cy='20.5' r='1.7' fill='%23831843'/%3E%3Cellipse cx='22' cy='25.2' rx='2.2' ry='1.5' fill='%23BE185D'/%3E%3C/g%3E%3Cg opacity='0.12' transform='translate(68,64) scale(0.9)'%3E%3Ccircle cx='12' cy='11' r='6.5' fill='%23DB2777'/%3E%3Ccircle cx='32' cy='11' r='6.5' fill='%23DB2777'/%3E%3Ccircle cx='12' cy='11' r='3.2' fill='%23FCE7F3'/%3E%3Ccircle cx='32' cy='11' r='3.2' fill='%23FCE7F3'/%3E%3Ccircle cx='22' cy='23' r='13.5' fill='%23F472B6'/%3E%3Cellipse cx='22' cy='27' rx='6.2' ry='4.8' fill='%23FFF5FA'/%3E%3Ccircle cx='17.5' cy='20.5' r='1.7' fill='%23831843'/%3E%3Ccircle cx='26.5' cy='20.5' r='1.7' fill='%23831843'/%3E%3Cellipse cx='22' cy='25.2' rx='2.2' ry='1.5' fill='%23BE185D'/%3E%3C/g%3E%3Cpath d='M90 26 L85 21.5 C83.4 20 83.4 17.5 85.2 16.4 C86.6 15.5 88.4 16.1 90 17.8 C91.6 16.1 93.4 15.5 94.8 16.4 C96.6 17.5 96.6 20 95 21.5 Z' fill='%23EC4899' fill-opacity='0.13'/%3E%3Cpath d='M30 88 L26 84.5 C24.7 83.3 24.7 81.3 26.2 80.4 C27.3 79.7 28.8 80.2 30 81.5 C31.2 80.2 32.7 79.7 33.8 80.4 C35.3 81.3 35.3 83.3 34 84.5 Z' fill='%23F472B6' fill-opacity='0.14'/%3E%3Ccircle cx='64' cy='46' r='2' fill='%23EC4899' fill-opacity='0.14'/%3E%3C/g%3E%3C/svg%3E");
+  --th-bg-size: 100% 100%, 100% 100%, 100% 100%, 120px 120px;
 }
 
 * {
@@ -245,7 +245,7 @@ body {
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* Theme-Aware Background Grid */
+/* Section-Aware Background Pattern */
 .cyber-bg-grid {
   background-color: var(--th-bg);
   background-image: var(--th-bg-pattern);
@@ -253,7 +253,7 @@ body {
   background-position: center;
 }
 
-/* Theme-Aware Cards */
+/* Section-Aware Cards */
 .cyber-card {
   background: var(--th-surface);
   backdrop-filter: blur(16px);
@@ -279,7 +279,7 @@ body {
   box-shadow: var(--th-glow-accent);
 }
 
-/* Theme-Aware Glow / Elevation Utilities */
+/* Elevation / Glow Utilities */
 .glow-pink {
   box-shadow: var(--th-glow-p1);
 }
@@ -308,20 +308,6 @@ body {
 .cyber-num {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
-}
-
-/* Subtle scanline overlay (Cyberpunk only) */
-.cyber-scanlines {
-  pointer-events: none;
-  opacity: var(--th-scanline-opacity);
-  transition: opacity 0.25s ease;
-  background: repeating-linear-gradient(
-    0deg,
-    rgba(255, 255, 255, 0.015) 0px,
-    rgba(255, 255, 255, 0.015) 1px,
-    transparent 1px,
-    transparent 4px
-  );
 }
 
 @keyframes cyberPulse {
@@ -355,7 +341,7 @@ body {
   animation: fadeInUp 0.28s ease-out both;
 }
 
-/* Theme-aware scrollbar */
+/* Section-aware scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

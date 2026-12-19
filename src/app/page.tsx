@@ -12,17 +12,20 @@ import {
   Zap,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
-import { ThemeSwitcher } from "@/components/ThemeSwitcher";
-import { useTheme } from "@/components/ThemeProvider";
+import { SectionSwitcher } from "@/components/SectionSwitcher";
+import { useSection } from "@/components/SectionProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { createRoom, joinRoom } from "@/lib/gameService";
 import { GAMES_CATALOG } from "@/lib/couplesData";
+import { getSectionMeta } from "@/lib/sections";
 
 type EntryTab = "host" | "guest";
 
 export default function HomePage() {
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
+  const { section, setSection } = useSection();
+  const sectionMeta = getSectionMeta(section);
+
   const [activeTab, setActiveTab] = useState<EntryTab>("host");
   const [hostName, setHostName] = useState("");
   const [guestName, setGuestName] = useState("");
@@ -40,7 +43,7 @@ export default function HomePage() {
 
     setLoading(true);
     try {
-      const session = await createRoom(hostName, theme);
+      const session = await createRoom(hostName, section);
       router.push(`/room/${session.roomCode}`);
     } catch (err) {
       setError(
@@ -80,23 +83,23 @@ export default function HomePage() {
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-between px-4 py-5 sm:py-8">
       <div className="space-y-5">
-        {/* Prominent Hero Logo at the top of the page */}
+        {/* Prominent Adaptive Hero Logo */}
         <header className="flex flex-col items-center pt-1 text-center animate-fade-in-up">
           <CyberLogo variant="hero" />
           <p className="mt-3 max-w-xs text-xs sm:text-sm leading-relaxed text-[var(--th-text-secondary)]">
-            غرفة ثنائية لحظية للمرتبطين —{" "}
+            {sectionMeta.description} —{" "}
             <span className="font-extrabold text-[var(--th-p2-text)]">
-              6 ألعاب وتحديات
+              6 ألعاب تفاعلية
             </span>{" "}
-            مباشرة من الجوال بدون تحميل.
+            مباشرة من الجوال.
           </p>
         </header>
 
-        {/* Theme Switcher Bar */}
+        {/* Section Picker (Couples / Boys / Girls) */}
         <div className="animate-fade-in-up">
-          <ThemeSwitcher
-            value={theme}
-            onChange={(nextTheme) => setTheme(nextTheme, true)}
+          <SectionSwitcher
+            value={section}
+            onChange={(nextSection) => setSection(nextSection, true)}
           />
         </div>
 
@@ -161,8 +164,9 @@ export default function HomePage() {
             <form onSubmit={handleCreateRoom} className="mt-5 space-y-4">
               <div className="rounded-xl border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--th-p1-banner-text)]">
                 بصفتك <strong className="font-black text-[var(--th-p1-text)]">المضيف (P1)</strong>،
-                سيولّد النظام رقم ضيف مكوّن من 4 أرقام تلقائياً وتتحكم أنت بفتح
-                الألعاب، تغيير ثيم الغرفة، وإعادة الجولات.
+                ستُفتح الغرفة على{" "}
+                <strong className="font-black">{sectionMeta.label} {sectionMeta.emoji}</strong>{" "}
+                وتقدر تبدّل القسم أو تفعّل الأسئلة المحرجة وتدير الجولات لحظياً.
               </div>
 
               <div>
@@ -178,7 +182,13 @@ export default function HomePage() {
                   maxLength={22}
                   value={hostName}
                   onChange={(e) => setHostName(e.target.value)}
-                  placeholder="مثال: سارة أو أحمد"
+                  placeholder={
+                    section === "boys"
+                      ? "مثال: خالد أو فيصل"
+                      : section === "girls"
+                      ? "مثال: ريم أو سارة"
+                      : "مثال: سارة أو أحمد"
+                  }
                   autoComplete="name"
                   className="w-full rounded-xl border border-[var(--th-p1-border)] bg-[var(--th-surface-alt)] px-4 py-3.5 text-base font-bold text-[var(--th-text)] placeholder:text-[var(--th-placeholder)] focus:border-[var(--th-p1)] focus:outline-none focus:ring-2 focus:ring-[var(--th-p1)]/25"
                 />
@@ -207,7 +217,7 @@ export default function HomePage() {
                 ) : (
                   <>
                     <Zap className="h-5 w-5" />
-                    <span>إنشاء غرفة وتوليد رقم الضيف</span>
+                    <span>إنشاء غرفة ({sectionMeta.shortLabel})</span>
                   </>
                 )}
               </button>
@@ -217,8 +227,9 @@ export default function HomePage() {
             <form onSubmit={handleJoinRoom} className="mt-5 space-y-4">
               <div className="rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--th-p2-banner-text)]">
                 أدخل <strong className="font-black text-[var(--th-accent-text)]">رقم الضيف</strong>{" "}
-                المكوّن من 4 أرقام الذي أرسله لك شريكك للدخول الفوري كـ{" "}
-                <strong className="font-black text-[var(--th-p2-text)]">ضيف (P2)</strong>.
+                المكوّن من 4 أرقام للدخول الفوري كـ{" "}
+                <strong className="font-black text-[var(--th-p2-text)]">ضيف (P2)</strong>{" "}
+                وسيتطابق لون وقسم الغرفة تلقائياً!
               </div>
 
               <div>
@@ -326,7 +337,7 @@ export default function HomePage() {
       </div>
 
       <footer className="mt-8 pb-2 text-center text-[11px] text-[var(--th-text-muted)]">
-        أسئلة وزارية • مصمم للجوال • اتصال لحظي آمن عبر Firestore
+        أسئلة وزارية • كبلز • أولاد • بنات • اتصال لحظي عبر Firestore
       </footer>
     </main>
   );

@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Cairo } from "next/font/google";
-import { ThemeProvider } from "@/components/ThemeProvider";
+import { SectionProvider } from "@/components/SectionProvider";
 import "./globals.css";
 
 const cairo = Cairo({
@@ -11,7 +11,7 @@ const cairo = Cairo({
 });
 
 export const viewport: Viewport = {
-  themeColor: "#06060E",
+  themeColor: "#18070C",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
@@ -19,9 +19,9 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "أسئلة وزارية | لعبة أسئلة وتحديات ثنائية للمرتبطين",
+  title: "أسئلة وزارية | لعبة أسئلة وتحديات ثنائية أونلاين",
   description:
-    "تطبيق ويب تفاعلي لحظي للمرتبطين — 6 ألعاب ثنائية أونلاين مع ثيمات متعددة بدون تحميل.",
+    "تطبيق ويب تفاعلي لحظي بأقسام الكبلز والأولاد والبنات — 6 ألعاب وتحديات أونلاين من الجوال بدون تحميل.",
   manifest: "/manifest.json",
   icons: {
     icon: [
@@ -40,15 +40,15 @@ export const metadata: Metadata = {
   },
 };
 
-const themeInitScript = `
+const sectionInitScript = `
 (function() {
   try {
-    var t = localStorage.getItem('asyilat_wizaria_theme');
-    if (t === 'cyberpunk' || t === 'pink_white' || t === 'royal_blue_white') {
-      document.documentElement.setAttribute('data-theme', t);
-      document.documentElement.classList.toggle('dark', t === 'cyberpunk');
+    var s = localStorage.getItem('asyilat_wizaria_section');
+    if (s === 'couples' || s === 'boys' || s === 'girls') {
+      document.documentElement.setAttribute('data-section', s);
+      document.documentElement.classList.toggle('dark', s === 'couples');
     } else {
-      document.documentElement.setAttribute('data-theme', 'cyberpunk');
+      document.documentElement.setAttribute('data-section', 'couples');
       document.documentElement.classList.add('dark');
     }
   } catch (e) {}
@@ -64,20 +64,19 @@ export default function RootLayout({
     <html
       lang="ar"
       dir="rtl"
-      data-theme="cyberpunk"
+      data-section="couples"
       suppressHydrationWarning
       className={`${cairo.variable} dark`}
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: sectionInitScript }} />
       </head>
       <body className="cyber-bg-grid min-h-dvh antialiased selection:bg-[var(--th-p1)]/30 selection:text-[var(--th-text)]">
-        <div className="cyber-scanlines fixed inset-0 z-0" aria-hidden="true" />
-        <ThemeProvider>
+        <SectionProvider>
           <div className="relative z-10 flex min-h-dvh flex-col">
             {children}
           </div>
-        </ThemeProvider>
+        </SectionProvider>
       </body>
     </html>
   );

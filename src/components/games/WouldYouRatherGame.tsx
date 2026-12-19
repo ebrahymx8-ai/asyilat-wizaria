@@ -8,7 +8,8 @@ import {
   HeartHandshake,
   Zap,
 } from "lucide-react";
-import { WOULD_YOU_RATHER_ITEMS } from "@/lib/couplesData";
+import { getWouldYouRatherItems } from "@/lib/couplesData";
+import { resolveRoomSection } from "@/lib/sections";
 import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   nextWouldYouRatherQuestion,
@@ -36,10 +37,11 @@ export function WouldYouRatherGame({
   const isHost = myKey === "p1";
   const otherKey: PlayerKey = myKey === "p1" ? "p2" : "p1";
 
+  const items = getWouldYouRatherItems(resolveRoomSection(room));
   const order = state?.order ?? [0];
   const step = state?.step ?? 0;
   const questionIdx = order[step % order.length] ?? 0;
-  const item = WOULD_YOU_RATHER_ITEMS[questionIdx] ?? WOULD_YOU_RATHER_ITEMS[0];
+  const item = items[questionIdx] ?? items[0];
   const isSpicy = Boolean(item.spicy);
 
   const myAnswer = state?.answers?.[myKey] ?? null;
