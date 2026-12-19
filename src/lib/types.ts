@@ -180,6 +180,7 @@ export interface ChatMessage {
 }
 
 export type VoiceCallStatus = "idle" | "ringing" | "connected" | "ended";
+export type CallType = "voice" | "video";
 
 export interface VoiceCallSignalSdp {
   type: RTCSdpType;
@@ -188,6 +189,7 @@ export interface VoiceCallSignalSdp {
 
 export interface VoiceCallDoc {
   callId: string | null;
+  callType?: CallType | null;
   status: VoiceCallStatus;
   callerRole: PlayerRole | null;
   callerName: string | null;

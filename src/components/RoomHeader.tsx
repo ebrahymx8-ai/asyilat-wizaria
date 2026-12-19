@@ -15,12 +15,13 @@ import {
   RefreshCw,
   ShieldCheck,
   User,
+  Video,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
 import { SectionSwitcher } from "@/components/SectionSwitcher";
 import { resolveRoomSection, type SectionId } from "@/lib/sections";
-import type { UiCallState } from "@/hooks/useVoiceCall";
-import type { PlayerDoc, PlayerKey, RoomDoc } from "@/lib/types";
+import type { UiCallState } from "@/hooks/useMediaCall";
+import type { CallType, PlayerDoc, PlayerKey, RoomDoc } from "@/lib/types";
 
 const ONLINE_THRESHOLD_MS = 35_000;
 
@@ -33,9 +34,11 @@ interface RoomHeaderProps {
   spicyBusy?: boolean;
   resyncing?: boolean;
   callState?: UiCallState;
+  callType?: CallType;
   callBusy?: boolean;
   canStartCall?: boolean;
-  onStartCall?: () => void;
+  onStartVoiceCall?: () => void;
+  onStartVideoCall?: () => void;
   onChangeSection: (section: SectionId) => void;
   onToggleSpicy?: (enabled: boolean) => void;
   onResync?: () => Promise<void> | void;
@@ -68,9 +71,11 @@ export function RoomHeader({
   spicyBusy = false,
   resyncing = false,
   callState = "idle",
+  callType = "voice",
   callBusy = false,
   canStartCall = false,
-  onStartCall,
+  onStartVoiceCall,
+  onStartVideoCall,
   onChangeSection,
   onToggleSpicy,
   onResync,
@@ -227,34 +232,53 @@ export function RoomHeader({
             </button>
           )}
 
-          {onStartCall && (
+          {onStartVoiceCall && (
             <button
               type="button"
-              onClick={onStartCall}
+              onClick={onStartVoiceCall}
               disabled={!canStartCall || callBusy || callState !== "idle"}
               title={
                 !canStartCall
                   ? "بانتظار دخول الطرف الآخر للغرفة"
                   : callState !== "idle"
-                  ? "المكالمة الصوتية نشطة"
+                  ? "هناك مكالمة نشطة حالياً"
                   : "بدء مكالمة صوتية مباشرة"
               }
               className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-black transition active:scale-95 disabled:opacity-55 ${
-                callState === "connected"
+                callState === "connected" && callType === "voice"
                   ? "border-emerald-500 bg-emerald-500/20 text-emerald-500"
-                  : callState !== "idle"
+                  : callState !== "idle" && callType === "voice"
                   ? "border-[var(--th-p2)] bg-[var(--th-p2-soft)] text-[var(--th-p2-text)] animate-pulse"
-                  : "border-[var(--th-p1-border)] bg-[var(--th-p1)] text-[var(--th-p1-on)] glow-pink"
+                  : "border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] text-[var(--th-p2-text)] hover:opacity-90"
               }`}
             >
               <Phone className="h-3.5 w-3.5" />
-              <span>
-                {callState === "connected"
-                  ? "متصل"
+              <span>صوتي</span>
+            </button>
+          )}
+
+          {onStartVideoCall && (
+            <button
+              type="button"
+              onClick={onStartVideoCall}
+              disabled={!canStartCall || callBusy || callState !== "idle"}
+              title={
+                !canStartCall
+                  ? "بانتظار دخول الطرف الآخر للغرفة"
                   : callState !== "idle"
-                  ? "جاري..."
-                  : "اتصال صوتي"}
-              </span>
+                  ? "هناك مكالمة نشطة حالياً"
+                  : "بدء مكالمة فيديو مباشرة"
+              }
+              className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-black transition active:scale-95 disabled:opacity-55 ${
+                callState === "connected" && callType === "video"
+                  ? "border-emerald-500 bg-emerald-500/20 text-emerald-500"
+                  : callState !== "idle" && callType === "video"
+                  ? "border-[var(--th-p1)] bg-[var(--th-p1-soft)] text-[var(--th-p1-text)] animate-pulse"
+                  : "border-[var(--th-p1-border)] bg-[var(--th-p1)] text-[var(--th-p1-on)] glow-pink"
+              }`}
+            >
+              <Video className="h-3.5 w-3.5" />
+              <span>فيديو</span>
             </button>
           )}
 
