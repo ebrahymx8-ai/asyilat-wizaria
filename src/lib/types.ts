@@ -7,6 +7,7 @@ export type RoomStatus = "waiting" | "active";
 
 export type GameMode =
   | "menu"
+  | "bara_salfa"
   | "categories"
   | "xo"
   | "who_is_more"
@@ -164,6 +165,37 @@ export interface CategoriesGameState {
   cycleNotice?: string | null;
 }
 
+export type BaraSalfaPhase = "reveal" | "discussion" | "voting" | "result";
+
+export interface BaraSalfaAssignmentDoc {
+  roundNumber: number;
+  isOutOfLoop: boolean;
+  word: string | null;
+  category: string;
+  updatedAt: Timestamp | null;
+}
+
+export interface BaraSalfaRoundDoc {
+  roundNumber: number;
+  phase: BaraSalfaPhase;
+  category: string;
+  timerSec: TimerDuration;
+  timerStartedAtMs: number | null;
+  votes: Record<string, string>;
+  accusedPlayerId: string | null;
+  revealedOutOfLoopId: string | null;
+  revealedWord: string | null;
+  caught: boolean | null;
+  usedWordIds: string[];
+  cycleNotice: string | null;
+  pointsAwarded: boolean;
+  updatedAt: Timestamp | null;
+}
+
+export interface BaraSalfaGameState {
+  roundNumber: number;
+}
+
 export type GameStatePayload =
   | Record<string, never>
   | XoGameState
@@ -172,7 +204,8 @@ export type GameStatePayload =
   | TruthDareState
   | MemoryGameState
   | MindMeldState
-  | CategoriesGameState;
+  | CategoriesGameState
+  | BaraSalfaGameState;
 
 export interface RoomDoc {
   hostName: string;

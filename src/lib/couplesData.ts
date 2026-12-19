@@ -46,6 +46,14 @@ export interface WouldYouRatherItem {
 
 export const GAMES_CATALOG: GameMeta[] = [
   {
+    id: "bara_salfa",
+    title: "برا السالفة",
+    subtitle: "كلمة سرية للجميع إلا لاعب واحد «برا السالفة» — اكشفوه بالنقاش والتصويت!",
+    tag: "سرّية وتصويت",
+    accent: "pink",
+    emoji: "🕵️",
+  },
+  {
     id: "categories",
     title: "إنسان حيوان جماد نبات بلاد",
     subtitle: "حرف عشوائي، صفحة تعبئة مستقلة لكل لاعب ومقارنة سريعة للنقاط",

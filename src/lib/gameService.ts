@@ -13,9 +13,11 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
 import { getDbOrThrow } from "./firebase";
+import { drawBaraSalfaWord } from "./baraSalfaData";
 import { CATEGORIES_LETTERS, MEMORY_SYMBOLS } from "./couplesData";
 import {
   drawRandomQuestionId,
@@ -34,6 +36,10 @@ import {
   type SectionId,
 } from "./sections";
 import type {
+  BaraSalfaAssignmentDoc,
+  BaraSalfaGameState,
+  BaraSalfaPhase,
+  BaraSalfaRoundDoc,
   CategoriesGameState,
   CategoriesTimerDuration,
   CategoryFieldKey,
@@ -454,6 +460,13 @@ export function buildInitialGameState(
       return { gameState: state, currentTurn: "p1" };
     }
 
+    case "bara_salfa": {
+      const state: BaraSalfaGameState = {
+        roundNumber: 1,
+      };
+      return { gameState: state, currentTurn: "p1" };
+    }
+
     case "menu":
     default:
       return { gameState: {}, currentTurn: "p1" };
@@ -736,6 +749,11 @@ export async function selectGameMode(
   roomCode: string,
   mode: GameMode
 ): Promise<void> {
+  if (mode === "bara_salfa") {
+    await startBaraSalfaRound(roomCode);
+    return;
+  }
+
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
 
@@ -778,6 +796,8 @@ export async function updateRoomSection(
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
 
+  let shouldRedeployBaraSalfa = false;
+
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(roomRef);
     if (!snap.exists()) return;
@@ -792,6 +812,16 @@ export async function updateRoomSection(
         spicyMode,
         mode: "menu",
         gameState: {},
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    if (room.mode === "bara_salfa") {
+      shouldRedeployBaraSalfa = true;
+      tx.update(roomRef, {
+        section: nextSection,
+        spicyMode,
         updatedAt: serverTimestamp(),
       });
       return;
@@ -832,6 +862,10 @@ export async function updateRoomSection(
       updatedAt: serverTimestamp(),
     });
   });
+
+  if (shouldRedeployBaraSalfa) {
+    await startBaraSalfaRound(roomCode, { sectionOverride: nextSection });
+  }
 }
 
 export async function toggleRoomSpicyMode(
@@ -1056,6 +1090,11 @@ export async function resetCurrentRound(
     return;
   }
 
+  if (currentRoom.mode === "bara_salfa") {
+    await startBaraSalfaRound(roomCode);
+    return;
+  }
+
   if (currentRoom.mode === "xo") {
     const xoState = currentRoom.gameState as XoGameState;
     const { gameState, currentTurn } = buildInitialGameState(
@@ -1093,6 +1132,15 @@ export async function skipCurrentQuestionAsHost(
 ): Promise<void> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  const preSnap = await getDoc(roomRef);
+  if (preSnap.exists()) {
+    const preRoom = preSnap.data() as RoomDoc;
+    if (preRoom.mode === "bara_salfa") {
+      await startBaraSalfaRound(roomCode, { keepRoundNumber: true });
+      return;
+    }
+  }
 
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(roomRef);
@@ -2296,4 +2344,435 @@ export function subscribeToRoomMessages(
       if (onError) onError(error);
     }
   );
+}
+
+/* =========================================================
+   Game 8: «برا السالفة» (Out of the Loop — Secret Per-Player Assignments)
+   ========================================================= */
+
+const BARA_SALFA_ROUND_COLLECTION = "baraSalfaRound";
+const BARA_SALFA_ASSIGNMENTS_COLLECTION = "baraSalfaAssignments";
+const BARA_SALFA_SECRET_COLLECTION = "baraSalfaSecret";
+const BARA_SALFA_CURRENT_DOC = "current";
+
+interface BaraSalfaSecretDoc {
+  roundNumber: number;
+  outOfLoopId: string;
+  word: string;
+  wordId: string;
+}
+
+export async function startBaraSalfaRound(
+  roomCode: string,
+  options?: {
+    keepRoundNumber?: boolean;
+    sectionOverride?: SectionId;
+  }
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+  const playersCol = collection(db, ROOMS_COLLECTION, roomCode, "players");
+  const roundRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_ROUND_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+  const secretRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_SECRET_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+
+  const [roomSnap, playersSnap, roundSnap, secretSnap] = await Promise.all([
+    getDoc(roomRef),
+    getDocs(playersCol),
+    getDoc(roundRef),
+    getDoc(secretRef),
+  ]);
+
+  if (!roomSnap.exists()) return;
+  const room = roomSnap.data() as RoomDoc;
+  const section = options?.sectionOverride ?? resolveRoomSection(room);
+
+  const playerIds: string[] = [];
+  playersSnap.forEach((pDoc) => {
+    playerIds.push(pDoc.id);
+  });
+  if (playerIds.length === 0) {
+    playerIds.push("p1", "p2");
+  }
+  playerIds.sort((a, b) => {
+    const na = Number.parseInt(a.replace(/\D/g, ""), 10) || 0;
+    const nb = Number.parseInt(b.replace(/\D/g, ""), 10) || 0;
+    return na - nb;
+  });
+
+  const prevRound = roundSnap.exists()
+    ? (roundSnap.data() as BaraSalfaRoundDoc)
+    : null;
+  const prevSecret = secretSnap.exists()
+    ? (secretSnap.data() as BaraSalfaSecretDoc)
+    : null;
+
+  const isSameSectionAsPrev = !options?.sectionOverride;
+  const prevUsedIds = isSameSectionAsPrev ? (prevRound?.usedWordIds ?? []) : [];
+  const draw = drawBaraSalfaWord(
+    section,
+    prevUsedIds,
+    prevSecret?.wordId ?? null
+  );
+
+  // Pick random "Out of the Loop" player (avoid repeating exact same impostor back-to-back when 3+ players)
+  let impostorCandidates = playerIds;
+  if (playerIds.length >= 3 && prevSecret?.outOfLoopId) {
+    const filtered = playerIds.filter((id) => id !== prevSecret.outOfLoopId);
+    if (filtered.length > 0) {
+      impostorCandidates = filtered;
+    }
+  }
+  const outOfLoopId =
+    impostorCandidates[Math.floor(Math.random() * impostorCandidates.length)];
+
+  const nextRoundNumber = options?.keepRoundNumber
+    ? Math.max(1, prevRound?.roundNumber ?? 1)
+    : (prevRound?.roundNumber ?? 0) + 1;
+  const timerSec: TimerDuration = prevRound?.timerSec ?? 30;
+
+  const batch = writeBatch(db);
+
+  // Write completely isolated per-player secret assignment docs
+  for (const pid of playerIds) {
+    const isOutOfLoop = pid === outOfLoopId;
+    const assignRef = doc(
+      db,
+      ROOMS_COLLECTION,
+      roomCode,
+      BARA_SALFA_ASSIGNMENTS_COLLECTION,
+      pid
+    );
+    batch.set(assignRef, {
+      roundNumber: nextRoundNumber,
+      isOutOfLoop,
+      word: isOutOfLoop ? null : draw.item.word,
+      category: draw.item.category,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  // Store secret solution separately (never subscribed to by clients during active phases)
+  batch.set(secretRef, {
+    roundNumber: nextRoundNumber,
+    outOfLoopId,
+    word: draw.item.word,
+    wordId: draw.item.id,
+    updatedAt: serverTimestamp(),
+  });
+
+  // Store public round state without leaking the secret word or impostor identity
+  batch.set(roundRef, {
+    roundNumber: nextRoundNumber,
+    phase: "reveal",
+    category: draw.item.category,
+    timerSec,
+    timerStartedAtMs: null,
+    votes: {},
+    accusedPlayerId: null,
+    revealedOutOfLoopId: null,
+    revealedWord: null,
+    caught: null,
+    usedWordIds: draw.usedWordIds,
+    cycleNotice: draw.recycled ? "بدأت جولة كلمات جديدة ✨" : null,
+    pointsAwarded: false,
+    updatedAt: serverTimestamp(),
+  });
+
+  // Update main room doc
+  batch.update(roomRef, {
+    mode: "bara_salfa",
+    currentTurn: "p1",
+    gameState: { roundNumber: nextRoundNumber } satisfies BaraSalfaGameState,
+    summaryOpen: false,
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+}
+
+export function subscribeToBaraSalfaRound(
+  roomCode: string,
+  onData: (round: BaraSalfaRoundDoc | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const db = getDbOrThrow();
+  const roundRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_ROUND_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+
+  return onSnapshot(
+    roundRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(snap.data() as BaraSalfaRoundDoc);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeToMyBaraSalfaAssignment(
+  roomCode: string,
+  playerId: PlayerKey,
+  onData: (assignment: BaraSalfaAssignmentDoc | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const db = getDbOrThrow();
+  const assignRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_ASSIGNMENTS_COLLECTION,
+    playerId
+  );
+
+  return onSnapshot(
+    assignRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(snap.data() as BaraSalfaAssignmentDoc);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function setBaraSalfaPhase(
+  roomCode: string,
+  nextPhase: Exclude<BaraSalfaPhase, "result">
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roundRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_ROUND_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roundRef);
+    if (!snap.exists()) return;
+    const round = snap.data() as BaraSalfaRoundDoc;
+    const startTimer = nextPhase === "discussion" && round.timerSec > 0;
+
+    tx.update(roundRef, {
+      phase: nextPhase,
+      timerStartedAtMs: startTimer ? Date.now() : null,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function setBaraSalfaTimerDuration(
+  roomCode: string,
+  timerSec: TimerDuration
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roundRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_ROUND_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roundRef);
+    if (!snap.exists()) return;
+    const round = snap.data() as BaraSalfaRoundDoc;
+    const shouldRun = round.phase === "discussion" && timerSec > 0;
+
+    tx.update(roundRef, {
+      timerSec,
+      timerStartedAtMs: shouldRun ? Date.now() : null,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function restartBaraSalfaTimer(roomCode: string): Promise<void> {
+  const db = getDbOrThrow();
+  const roundRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_ROUND_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roundRef);
+    if (!snap.exists()) return;
+    const round = snap.data() as BaraSalfaRoundDoc;
+    if (round.timerSec <= 0) return;
+
+    tx.update(roundRef, {
+      timerStartedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function revealBaraSalfaResult(roomCode: string): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+  const roundRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_ROUND_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+  const secretRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_SECRET_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+
+  await runTransaction(db, async (tx) => {
+    const [roomSnap, roundSnap, secretSnap] = await Promise.all([
+      tx.get(roomRef),
+      tx.get(roundRef),
+      tx.get(secretRef),
+    ]);
+
+    if (!roomSnap.exists() || !roundSnap.exists() || !secretSnap.exists()) {
+      return;
+    }
+
+    const room = roomSnap.data() as RoomDoc;
+    const round = roundSnap.data() as BaraSalfaRoundDoc;
+    const secret = secretSnap.data() as BaraSalfaSecretDoc;
+
+    if (round.phase === "result") return;
+
+    const votes = round.votes ?? {};
+    const tally: Record<string, number> = {};
+    Object.values(votes).forEach((suspectId) => {
+      if (!suspectId) return;
+      tally[suspectId] = (tally[suspectId] ?? 0) + 1;
+    });
+
+    let topVotes = 0;
+    let topSuspects: string[] = [];
+    Object.entries(tally).forEach(([pid, count]) => {
+      if (count > topVotes) {
+        topVotes = count;
+        topSuspects = [pid];
+      } else if (count === topVotes && count > 0) {
+        topSuspects.push(pid);
+      }
+    });
+
+    const accusedPlayerId =
+      topSuspects.length === 1 ? topSuspects[0] : null;
+    const caught =
+      accusedPlayerId !== null && accusedPlayerId === secret.outOfLoopId;
+
+    let nextScores = room.scores;
+    if (!round.pointsAwarded) {
+      if (caught) {
+        Object.entries(votes).forEach(([voterId, suspectId]) => {
+          if (suspectId === secret.outOfLoopId) {
+            nextScores = addPlayerScore(nextScores, voterId, 1);
+          }
+        });
+      } else if (secret.outOfLoopId) {
+        nextScores = addPlayerScore(nextScores, secret.outOfLoopId, 2);
+      }
+    }
+
+    const stats = getSafeSessionStats(room.sessionStats);
+
+    tx.update(roundRef, {
+      phase: "result",
+      accusedPlayerId,
+      revealedOutOfLoopId: secret.outOfLoopId,
+      revealedWord: secret.word,
+      caught,
+      timerStartedAtMs: null,
+      pointsAwarded: true,
+      updatedAt: serverTimestamp(),
+    });
+
+    tx.update(roomRef, {
+      scores: nextScores,
+      sessionStats: {
+        ...stats,
+        totalRounds: stats.totalRounds + 1,
+      },
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function submitBaraSalfaVote(
+  roomCode: string,
+  voterId: PlayerKey,
+  suspectId: PlayerKey,
+  expectedPlayersCount: number
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roundRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    BARA_SALFA_ROUND_COLLECTION,
+    BARA_SALFA_CURRENT_DOC
+  );
+
+  let shouldAutoReveal = false;
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roundRef);
+    if (!snap.exists()) return;
+    const round = snap.data() as BaraSalfaRoundDoc;
+    if (round.phase !== "voting") return;
+
+    const nextVotes: Record<string, string> = {
+      ...(round.votes ?? {}),
+      [voterId]: suspectId,
+    };
+
+    const targetVotes = Math.max(2, expectedPlayersCount);
+    if (Object.keys(nextVotes).length >= targetVotes) {
+      shouldAutoReveal = true;
+    }
+
+    tx.update(roundRef, {
+      votes: nextVotes,
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  if (shouldAutoReveal) {
+    await revealBaraSalfaResult(roomCode);
+  }
 }

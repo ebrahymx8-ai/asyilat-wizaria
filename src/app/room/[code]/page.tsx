@@ -31,6 +31,7 @@ import { TruthDareGame } from "@/components/games/TruthDareGame";
 import { MemoryGame } from "@/components/games/MemoryGame";
 import { MindMeldGame } from "@/components/games/MindMeldGame";
 import { CategoriesGame } from "@/components/games/CategoriesGame";
+import { BaraSalfaGame } from "@/components/games/BaraSalfaGame";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import {
   joinRoom,
@@ -61,6 +62,7 @@ const SKIPPABLE_MODES: GameMode[] = [
   "truth_dare",
   "mind_meld",
   "categories",
+  "bara_salfa",
 ];
 
 export default function RoomPage() {
@@ -572,7 +574,11 @@ export default function RoomPage() {
               >
                 <SkipForward className="h-3.5 w-3.5" />
                 <span>
-                  {room.mode === "categories" ? "حرف جديد" : "تبديل السؤال"}
+                  {room.mode === "categories"
+                    ? "حرف جديد"
+                    : room.mode === "bara_salfa"
+                    ? "تبديل الكلمة"
+                    : "تبديل السؤال"}
                 </span>
               </button>
             )}
@@ -731,6 +737,14 @@ export default function RoomPage() {
           playersList={players.list}
           myKey={session.playerKey}
           myName={myPlayerName}
+          onOpenSummary={() => void handleOpenSummary(isHost)}
+        />
+      ) : room.mode === "bara_salfa" ? (
+        <BaraSalfaGame
+          roomCode={roomCode}
+          room={room}
+          playersList={players.list}
+          myKey={session.playerKey}
           onOpenSummary={() => void handleOpenSummary(isHost)}
         />
       ) : null}
