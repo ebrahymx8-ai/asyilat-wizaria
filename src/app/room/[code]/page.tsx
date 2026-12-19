@@ -14,6 +14,7 @@ import {
   Sparkles,
   UserPlus,
   Users,
+  UserX,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
 import { RoomHeader } from "@/components/RoomHeader";
@@ -34,7 +35,9 @@ import { CategoriesGame } from "@/components/games/CategoriesGame";
 import { BaraSalfaGame } from "@/components/games/BaraSalfaGame";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import {
+  clearRoomSession,
   joinRoom,
+  kickPlayerFromRoom,
   loadRoomSession,
   resetCurrentRound,
   resyncRoomSnapshot,
@@ -51,6 +54,7 @@ import {
 import { resolveRoomSection, type SectionId } from "@/lib/sections";
 import type {
   GameMode,
+  PlayerKey,
   RoomDoc,
   RoomPlayersState,
   RoomSession,
@@ -85,6 +89,13 @@ export default function RoomPage() {
 
   const [listenerVersion, setListenerVersion] = useState(0);
   const [localSummaryOpen, setLocalSummaryOpen] = useState(false);
+  const [kickTarget, setKickTarget] = useState<{
+    id: PlayerKey;
+    name: string;
+  } | null>(null);
+  const [kickBusy, setKickBusy] = useState(false);
+  const kickedHandledRef = React.useRef(false);
+  const seenSelfInPlayersRef = React.useRef(false);
   const [guestJoinName, setGuestJoinName] = useState("");
   const [joining, setJoining] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -198,6 +209,50 @@ export default function RoomPage() {
     const syncedSection = resolveRoomSection(room);
     setSection(syncedSection, true);
   }, [room, setSection]);
+
+  // Real-time Kick Guard: if a non-host player is removed or added to kickedPlayerIds, exit immediately
+  useEffect(() => {
+    if (!session || !room || session.playerKey === "p1") return;
+    if (kickedHandledRef.current) return;
+
+    const presentInPlayers = Boolean(players.byId[session.playerKey]);
+    if (presentInPlayers) {
+      seenSelfInPlayersRef.current = true;
+    }
+
+    const isKickedByList = Boolean(
+      Array.isArray(room.kickedPlayerIds) &&
+        room.kickedPlayerIds.includes(session.playerKey)
+    );
+    const isRemovedFromActivePlayers =
+      seenSelfInPlayersRef.current && !presentInPlayers;
+
+    if (isKickedByList || isRemovedFromActivePlayers) {
+      kickedHandledRef.current = true;
+      if (mediaCall.callState !== "idle") {
+        void mediaCall.hangUp();
+      }
+      clearRoomSession(roomCode);
+      router.replace("/?kicked=1");
+    }
+  }, [session, room, players, roomCode, router, mediaCall]);
+
+  async function handleConfirmKickPlayer() {
+    if (!session || session.playerKey !== "p1" || !kickTarget || kickBusy) {
+      return;
+    }
+    setKickBusy(true);
+    try {
+      await kickPlayerFromRoom(roomCode, kickTarget.id);
+      setKickTarget(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "تعذر طرد اللاعب حالياً."
+      );
+    } finally {
+      setKickBusy(false);
+    }
+  }
 
   async function handleDirectGuestJoin(e: React.FormEvent) {
     e.preventDefault();
@@ -515,6 +570,12 @@ export default function RoomPage() {
         onToggleSpicy={handleToggleSpicyMode}
         onResync={handleResyncRoom}
         onOpenSummary={() => void handleOpenSummary(false)}
+        onRequestKickPlayer={
+          isHost
+            ? (playerId, playerName) =>
+                setKickTarget({ id: playerId, name: playerName })
+            : undefined
+        }
         onExit={() => {
           if (mediaCall.callState !== "idle") {
             void mediaCall.hangUp();
@@ -616,8 +677,15 @@ export default function RoomPage() {
             hostName={hostName}
             section={activeSection}
             playerCount={totalPlayers}
+            playersList={players.list}
             busy={actionBusy}
             onSelectGame={handleSelectGame}
+            onRequestKickPlayer={
+              isHost
+                ? (playerId, playerName) =>
+                    setKickTarget({ id: playerId, name: playerName })
+                : undefined
+            }
           />
 
           <button
@@ -748,6 +816,54 @@ export default function RoomPage() {
           onOpenSummary={() => void handleOpenSummary(isHost)}
         />
       ) : null}
+
+      {/* Host Quick Kick Confirmation Dialog */}
+      {isHost && kickTarget && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="تأكيد طرد اللاعب"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm animate-fade-in-up"
+        >
+          <div className="cyber-card-pink w-full max-w-xs rounded-3xl p-5 text-center space-y-4 shadow-2xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-600/20 text-rose-500">
+              <UserX className="h-6 w-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-base font-black text-[var(--th-text)]">
+                طرد «{kickTarget.name}» من الغرفة؟
+              </h3>
+              <p className="text-xs font-bold leading-relaxed text-[var(--th-text-secondary)]">
+                سيتم إخراجه فوراً من الغرفة وإعادة ضبط عدد اللاعبين النشطين حتى
+                يستمر اللعب بدون توقف.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={kickBusy}
+                onClick={() => setKickTarget(null)}
+                className="rounded-xl border border-[var(--th-border)] bg-[var(--th-surface-alt)] py-2.5 text-xs font-black text-[var(--th-text)] transition active:scale-95 disabled:opacity-60"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={kickBusy}
+                onClick={() => void handleConfirmKickPlayer()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-2.5 text-xs font-black text-white shadow-md transition hover:bg-rose-500 active:scale-95 disabled:opacity-60"
+              >
+                {kickBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <UserX className="h-4 w-4" />
+                )}
+                <span>تأكيد الطرد</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Session Summary Card Modal */}
       <SessionSummaryModal

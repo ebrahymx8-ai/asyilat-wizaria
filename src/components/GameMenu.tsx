@@ -1,18 +1,20 @@
 "use client";
 
 import React from "react";
-import { ChevronLeft, Crown, Lock, Sparkles, Users } from "lucide-react";
+import { ChevronLeft, Crown, Lock, Sparkles, Users, UserX } from "lucide-react";
 import { getAvailableGames, type GameMeta } from "@/lib/couplesData";
 import type { SectionId } from "@/lib/sections";
-import type { GameMode } from "@/lib/types";
+import type { GameMode, PlayerDoc, PlayerKey } from "@/lib/types";
 
 interface GameMenuProps {
   isHost: boolean;
   hostName: string;
   section: SectionId;
   playerCount: number;
+  playersList?: PlayerDoc[];
   busy: boolean;
   onSelectGame: (mode: Exclude<GameMode, "menu">) => void;
+  onRequestKickPlayer?: (playerId: PlayerKey, playerName: string) => void;
 }
 
 const ACCENT_STYLES: Record<
@@ -41,8 +43,10 @@ export function GameMenu({
   hostName,
   section,
   playerCount,
+  playersList = [],
   busy,
   onSelectGame,
+  onRequestKickPlayer,
 }: GameMenuProps) {
   const games = getAvailableGames(section, playerCount);
   const isGroupOnly = section !== "couples" && playerCount > 2;
@@ -77,6 +81,54 @@ export function GameMenu({
           </div>
         </div>
       </div>
+
+      {/* Lobby Players List (with Host-Only Kick Controls beside other players) */}
+      {playersList.length > 0 && (
+        <div className="cyber-card rounded-2xl p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs font-black text-[var(--th-text-secondary)]">
+            <span className="inline-flex items-center gap-1.5">
+              <Users className="h-4 w-4 text-[var(--th-p2-text)]" />
+              <span>اللاعبون في الغرفة ({playersList.length})</span>
+            </span>
+            {isHost && (
+              <span className="text-[10px] font-bold text-[var(--th-text-muted)]">
+                إدارة المضيف
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {playersList.map((player) => {
+              const pid = player.id ?? "";
+              const isPlayerHost = pid === "p1" || player.role === "host";
+              return (
+                <div
+                  key={pid}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-black ${
+                    isPlayerHost
+                      ? "border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] text-[var(--th-p1-text)]"
+                      : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text)]"
+                  }`}
+                >
+                  {isPlayerHost && <Crown className="h-3.5 w-3.5" />}
+                  <span>{player.name}</span>
+                  {isHost && !isPlayerHost && onRequestKickPlayer && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onRequestKickPlayer(pid, player.name)}
+                      title={`طرد ${player.name}`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-black text-rose-500 transition hover:bg-rose-600 hover:text-white active:scale-90 disabled:opacity-50"
+                    >
+                      <UserX className="h-3 w-3" />
+                      <span>طرد</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Group Mode Auto-Filter Notice when > 2 Players */}
       {isGroupOnly && (

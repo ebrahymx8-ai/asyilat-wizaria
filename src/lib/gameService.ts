@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -69,6 +70,7 @@ import type {
 
 const ROOMS_COLLECTION = "couples_rooms";
 const SESSION_PREFIX = "asyilat_wizaria_session_";
+const CLIENT_ID_STORAGE_KEY = "asyilat_wizaria_client_id";
 const MAX_HIGHLIGHTS = 14;
 const CYCLE_RECYCLE_MESSAGE = "بدأت جولة أسئلة جديدة ✨";
 const LETTERS_RECYCLE_MESSAGE = "بدأت دورة حروف جديدة ✨";
@@ -288,6 +290,22 @@ function pickRandomArabicLetter(
   };
 }
 
+export function getOrCreateClientId(): string {
+  if (typeof window === "undefined") return "server";
+  try {
+    const existing = window.localStorage.getItem(CLIENT_ID_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const fresh =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `cid_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(CLIENT_ID_STORAGE_KEY, fresh);
+    return fresh;
+  } catch {
+    return `cid_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
 export function saveRoomSession(session: RoomSession): void {
   if (typeof window === "undefined") return;
   try {
@@ -355,6 +373,11 @@ export function buildInitialGameState(
         usedLetters: picked.usedLetters,
         roundNumber: 1,
         status: "playing",
+        roundStatus: "playing",
+        stoppedBy: null,
+        stoppedByName: null,
+        stoppedAt: null,
+        stoppedAtMs: null,
         startedAt: Date.now(),
         durationSec: 60,
         submissions: {},
@@ -531,13 +554,17 @@ export async function createRoom(
       highlights: [],
     } satisfies SessionStats,
     summaryOpen: false,
+    kickedPlayerIds: [],
+    kickedClientTokens: [],
     updatedAt: serverTimestamp(),
   });
 
+  const clientId = getOrCreateClientId();
   await setDoc(hostPlayerRef, {
     id: "p1",
     name: cleanName,
     role: "host",
+    clientId,
     score: 0,
     isReady: true,
     lastAnswer: null,
@@ -550,6 +577,7 @@ export async function createRoom(
     playerKey: "p1",
     role: "host",
     name: cleanName,
+    clientId,
   };
   saveRoomSession(session);
   return session;
@@ -579,10 +607,21 @@ export async function joinRoom(
 
   const roomData = roomSnap.data() as RoomDoc;
   const section = resolveRoomSection(roomData);
+  const clientId = getOrCreateClientId();
+
+  // Block recently kicked client from automatically re-entering the same room session
+  if (
+    Array.isArray(roomData.kickedClientTokens) &&
+    roomData.kickedClientTokens.includes(clientId)
+  ) {
+    throw new Error("تم طردك من الغرفة بواسطة المضيف ولا يمكنك العودة لنفس الجلسة.");
+  }
 
   // Determine unique playerKey:
   // - Couples section remains 2-player (p1 & p2).
   // - Boys, Girls, Kids sections support unlimited multiplayer (p2, p3, p4, ...).
+  // Skip any previously kicked playerIds so a brand-new player never inherits a kicked ID.
+  const kickedIdSet = new Set<string>(roomData.kickedPlayerIds ?? []);
   let assignedKey: PlayerKey = "p2";
   if (section !== "couples") {
     const playersCol = collection(db, ROOMS_COLLECTION, roomCode, "players");
@@ -591,10 +630,16 @@ export async function joinRoom(
     existingSnap.forEach((d) => existingIds.add(d.id));
 
     let n = 2;
-    while (existingIds.has(`p${n}`)) {
+    while (existingIds.has(`p${n}`) || kickedIdSet.has(`p${n}`)) {
       n += 1;
     }
     assignedKey = `p${n}`;
+  } else if (kickedIdSet.has("p2")) {
+    // Allow a different (non-kicked) guest to join Couples room by clearing p2 from kickedPlayerIds
+    await updateDoc(roomRef, {
+      kickedPlayerIds: (roomData.kickedPlayerIds ?? []).filter((id) => id !== "p2"),
+      updatedAt: serverTimestamp(),
+    });
   }
 
   const guestPlayerRef = doc(
@@ -609,6 +654,7 @@ export async function joinRoom(
     id: assignedKey,
     name: cleanName,
     role: "guest",
+    clientId,
     score: 0,
     isReady: true,
     lastAnswer: null,
@@ -642,9 +688,232 @@ export async function joinRoom(
     playerKey: assignedKey,
     role: "guest",
     name: cleanName,
+    clientId,
   };
   saveRoomSession(session);
   return session;
+}
+
+export async function kickPlayerFromRoom(
+  roomCode: string,
+  targetPlayerId: PlayerKey
+): Promise<void> {
+  if (!roomCode || !targetPlayerId || targetPlayerId === "p1") {
+    return;
+  }
+
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+  const targetPlayerRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    "players",
+    targetPlayerId
+  );
+
+  const targetSnap = await getDoc(targetPlayerRef);
+  const targetClientId =
+    targetSnap.exists() && typeof targetSnap.data()?.clientId === "string"
+      ? (targetSnap.data().clientId as string)
+      : null;
+
+  // 1. Delete kicked player's active records (players, mesh call participant, bara salfa card)
+  await Promise.allSettled([
+    deleteDoc(targetPlayerRef),
+    deleteDoc(
+      doc(db, ROOMS_COLLECTION, roomCode, "callParticipants", targetPlayerId)
+    ),
+    deleteDoc(
+      doc(
+        db,
+        ROOMS_COLLECTION,
+        roomCode,
+        BARA_SALFA_ASSIGNMENTS_COLLECTION,
+        targetPlayerId
+      )
+    ),
+  ]);
+
+  // 2. Read remaining active players so round completion thresholds update immediately
+  const playersCol = collection(db, ROOMS_COLLECTION, roomCode, "players");
+  const remainingSnap = await getDocs(playersCol);
+  const remainingIds: string[] = [];
+  remainingSnap.forEach((d) => {
+    if (d.id !== targetPlayerId) {
+      remainingIds.push(d.id);
+    }
+  });
+  remainingIds.sort((a, b) => {
+    const na = Number.parseInt(a.replace(/\D/g, ""), 10) || 0;
+    const nb = Number.parseInt(b.replace(/\D/g, ""), 10) || 0;
+    return na - nb;
+  });
+
+  let checkBaraSalfaVotes = false;
+
+  // 3. Transactionally record kick & prevent any active game from hanging
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+
+    const kickedPlayerIds = Array.from(
+      new Set([...(room.kickedPlayerIds ?? []), targetPlayerId])
+    );
+    const kickedClientTokens = targetClientId
+      ? Array.from(new Set([...(room.kickedClientTokens ?? []), targetClientId]))
+      : (room.kickedClientTokens ?? []);
+
+    const nextStatus = remainingIds.length < 2 ? "waiting" : room.status;
+    let nextTurn = room.currentTurn;
+    let nextGameState: GameStatePayload = room.gameState;
+    let nextScores = room.scores;
+
+    if (nextTurn === targetPlayerId) {
+      nextTurn = remainingIds[0] ?? "p1";
+    }
+
+    if (remainingIds.length >= 2) {
+      if (room.mode === "who_is_more") {
+        const state = room.gameState as WhoIsMoreState;
+        if (!state.revealed) {
+          const answers = { ...(state.answers ?? {}) };
+          delete answers[targetPlayerId];
+          const allRemainingAnswered = remainingIds.every((id) =>
+            Boolean(answers[id])
+          );
+          if (allRemainingAnswered) {
+            const vals = remainingIds.map((id) => answers[id]).filter(Boolean);
+            const matched = vals.length >= 2 && vals.every((v) => v === vals[0]);
+            if (matched) {
+              nextScores = {
+                ...nextScores,
+                matchCount: (nextScores.matchCount ?? 0) + 1,
+              };
+            }
+            nextGameState = {
+              ...state,
+              answers,
+              revealed: true,
+              matched,
+            } satisfies WhoIsMoreState;
+          } else {
+            nextGameState = { ...state, answers } satisfies WhoIsMoreState;
+          }
+        }
+      } else if (room.mode === "would_you_rather") {
+        const state = room.gameState as WouldYouRatherState;
+        if (!state.revealed) {
+          const answers = { ...(state.answers ?? {}) };
+          delete answers[targetPlayerId];
+          const allRemainingAnswered = remainingIds.every((id) =>
+            Boolean(answers[id])
+          );
+          if (allRemainingAnswered) {
+            const vals = remainingIds.map((id) => answers[id]).filter(Boolean);
+            const matched = vals.length >= 2 && vals.every((v) => v === vals[0]);
+            if (matched) {
+              nextScores = {
+                ...nextScores,
+                matchCount: (nextScores.matchCount ?? 0) + 1,
+              };
+            }
+            nextGameState = {
+              ...state,
+              answers,
+              revealed: true,
+              matched,
+            } satisfies WouldYouRatherState;
+          } else {
+            nextGameState = { ...state, answers } satisfies WouldYouRatherState;
+          }
+        }
+      } else if (room.mode === "mind_meld") {
+        const state = room.gameState as MindMeldState;
+        if (!state.revealed) {
+          const answers = { ...(state.answers ?? {}) };
+          delete answers[targetPlayerId];
+          const allRemainingAnswered = remainingIds.every(
+            (id) =>
+              typeof answers[id] === "string" &&
+              (answers[id] as string).trim().length > 0
+          );
+          nextGameState = {
+            ...state,
+            answers,
+            revealed: allRemainingAnswered,
+          } satisfies MindMeldState;
+        }
+      } else if (room.mode === "categories") {
+        const state = room.gameState as CategoriesGameState;
+        const curStatus = state.roundStatus ?? state.status;
+        if (curStatus === "playing") {
+          const subs = state.submissions ?? {};
+          const allRemainingSubmitted = remainingIds.every((id) =>
+            Boolean(subs[id])
+          );
+          if (allRemainingSubmitted) {
+            const scoredFields = computeCategoriesAutoScores(state.letter, subs);
+            nextGameState = {
+              ...state,
+              status: "reviewing",
+              roundStatus: "reviewing",
+              scoredFields,
+              pointsCommitted: false,
+            } satisfies CategoriesGameState;
+          }
+        }
+      } else if (room.mode === "bara_salfa") {
+        checkBaraSalfaVotes = true;
+      }
+    }
+
+    tx.update(roomRef, {
+      status: nextStatus,
+      currentTurn: nextTurn,
+      scores: nextScores,
+      gameState: nextGameState,
+      kickedPlayerIds,
+      kickedClientTokens,
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  // 4. If Bara Salfa is in voting phase, remove kicked player's vote & auto-reveal if all remaining voted
+  if (checkBaraSalfaVotes && remainingIds.length >= 2) {
+    const roundRef = doc(
+      db,
+      ROOMS_COLLECTION,
+      roomCode,
+      BARA_SALFA_ROUND_COLLECTION,
+      BARA_SALFA_CURRENT_DOC
+    );
+    let shouldReveal = false;
+    await runTransaction(db, async (tx) => {
+      const rSnap = await tx.get(roundRef);
+      if (!rSnap.exists()) return;
+      const rData = rSnap.data() as BaraSalfaRoundDoc;
+      if (rData.phase !== "voting") return;
+
+      const nextVotes = { ...(rData.votes ?? {}) };
+      delete nextVotes[targetPlayerId];
+      const allRemainingVoted = remainingIds.every((id) =>
+        Boolean(nextVotes[id])
+      );
+      if (allRemainingVoted) {
+        shouldReveal = true;
+      }
+      tx.update(roundRef, {
+        votes: nextVotes,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    if (shouldReveal) {
+      await revealBaraSalfaResult(roomCode);
+    }
+  }
 }
 
 export function subscribeToRoom(
@@ -699,13 +968,10 @@ export async function sendPlayerHeartbeat(
 ): Promise<void> {
   const db = getDbOrThrow();
   const playerRef = doc(db, ROOMS_COLLECTION, roomCode, "players", playerKey);
-  await setDoc(
-    playerRef,
-    {
-      lastSeen: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  // Use updateDoc (not setDoc merge) so a kicked player's deleted doc is NEVER resurrected!
+  await updateDoc(playerRef, {
+    lastSeen: serverTimestamp(),
+  });
 }
 
 export async function resyncRoomSnapshot(roomCode: string): Promise<{
@@ -1162,6 +1428,11 @@ export async function skipCurrentQuestionAsHost(
           usedLetters: picked.usedLetters,
           roundNumber: state?.roundNumber ?? 1,
           status: "playing",
+          roundStatus: "playing",
+          stoppedBy: null,
+          stoppedByName: null,
+          stoppedAt: null,
+          stoppedAtMs: null,
           startedAt: Date.now(),
           durationSec: state?.durationSec ?? 60,
           submissions: {},
@@ -1276,6 +1547,240 @@ export async function skipCurrentQuestionAsHost(
    NEW Group Game: Categories («إنسان - حيوان - جماد - نبات - بلاد»)
    ========================================================= */
 
+function sanitizeCategoryAnswers(
+  answers: Record<CategoryFieldKey, string>
+): Record<CategoryFieldKey, string> {
+  return {
+    human: (answers.human ?? "").trim().slice(0, 32),
+    animal: (answers.animal ?? "").trim().slice(0, 32),
+    object: (answers.object ?? "").trim().slice(0, 32),
+    plant: (answers.plant ?? "").trim().slice(0, 32),
+    country: (answers.country ?? "").trim().slice(0, 32),
+  };
+}
+
+/**
+ * Atomic "STOP / انتهيت" action when a player completes all 5 non-empty categories.
+ * Uses a Firestore transaction checking `roundStatus === "playing"` so two players
+ * clicking simultaneously never overwrite each other's `stoppedBy`.
+ */
+export async function stopCategoriesRound(
+  roomCode: string,
+  playerId: PlayerKey,
+  playerName: string,
+  answers: Record<CategoryFieldKey, string>
+): Promise<{ stoppedFirst: boolean }> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+  let stoppedFirst = false;
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    const curStatus = state.roundStatus ?? state.status;
+    if (curStatus === "finished" || state.pointsCommitted) return;
+
+    const cleanAnswers = sanitizeCategoryAnswers(answers);
+    const existingSub = state.submissions?.[playerId];
+    const mergedAnswers: Record<CategoryFieldKey, string> = {
+      human: cleanAnswers.human || existingSub?.answers?.human || "",
+      animal: cleanAnswers.animal || existingSub?.answers?.animal || "",
+      object: cleanAnswers.object || existingSub?.answers?.object || "",
+      plant: cleanAnswers.plant || existingSub?.answers?.plant || "",
+      country: cleanAnswers.country || existingSub?.answers?.country || "",
+    };
+
+    const nextSubmissions: Record<string, CategorySubmission> = {
+      ...(state.submissions ?? {}),
+      [playerId]: {
+        playerId,
+        playerName,
+        answers: mergedAnswers,
+        submittedAt: Date.now(),
+      },
+    };
+
+    if (curStatus === "playing") {
+      stoppedFirst = true;
+      tx.update(roomRef, {
+        gameState: {
+          ...state,
+          status: "ended",
+          roundStatus: "ended",
+          stoppedBy: playerId,
+          stoppedByName: playerName,
+          stoppedAt: serverTimestamp() as unknown as CategoriesGameState["stoppedAt"],
+          stoppedAtMs: Date.now(),
+          submissions: nextSubmissions,
+          pointsCommitted: false,
+        },
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    // Round was already stopped a moment ago by someone else — preserve their `stoppedBy`,
+    // and cleanly save our answers without dropping any field!
+    const nextScored =
+      curStatus === "reviewing"
+        ? computeCategoriesAutoScores(state.letter, nextSubmissions)
+        : state.scoredFields;
+
+    tx.update(roomRef, {
+      gameState: {
+        ...state,
+        submissions: nextSubmissions,
+        ...(nextScored ? { scoredFields: nextScored } : {}),
+      },
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  return { stoppedFirst };
+}
+
+/**
+ * Triggered when the optional countdown timer reaches 0.
+ * Moves roundStatus from "playing" -> "ended" so all clients freeze & auto-save their live drafts.
+ */
+export async function stopCategoriesRoundByTimer(
+  roomCode: string
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    const curStatus = state.roundStatus ?? state.status;
+    if (curStatus !== "playing") return;
+
+    tx.update(roomRef, {
+      gameState: {
+        ...state,
+        status: "ended",
+        roundStatus: "ended",
+        stoppedBy: "timer",
+        stoppedByName: "انتهاء الوقت",
+        stoppedAt: serverTimestamp() as unknown as CategoriesGameState["stoppedAt"],
+        stoppedAtMs: Date.now(),
+        pointsCommitted: false,
+      },
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+/**
+ * Automatically invoked by every other player the instant `roundStatus` switches to `"ended"`.
+ * Captures whatever partial or complete answers exist in their local input state without erasing filled fields.
+ */
+export async function saveCategoriesDraftOnEnd(
+  roomCode: string,
+  playerId: PlayerKey,
+  playerName: string,
+  answers: Record<CategoryFieldKey, string>
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    const curStatus = state.roundStatus ?? state.status;
+    if (
+      state.pointsCommitted ||
+      (curStatus !== "ended" && curStatus !== "reviewing")
+    ) {
+      return;
+    }
+
+    const cleanAnswers = sanitizeCategoryAnswers(answers);
+    const existing = state.submissions?.[playerId];
+    const mergedAnswers: Record<CategoryFieldKey, string> = {
+      human: cleanAnswers.human || existing?.answers?.human || "",
+      animal: cleanAnswers.animal || existing?.answers?.animal || "",
+      object: cleanAnswers.object || existing?.answers?.object || "",
+      plant: cleanAnswers.plant || existing?.answers?.plant || "",
+      country: cleanAnswers.country || existing?.answers?.country || "",
+    };
+
+    const nextSubmissions: Record<string, CategorySubmission> = {
+      ...(state.submissions ?? {}),
+      [playerId]: {
+        playerId,
+        playerName,
+        answers: mergedAnswers,
+        submittedAt: existing?.submittedAt ?? Date.now(),
+      },
+    };
+
+    const nextScored =
+      curStatus === "reviewing"
+        ? computeCategoriesAutoScores(state.letter, nextSubmissions)
+        : state.scoredFields;
+
+    tx.update(roomRef, {
+      gameState: {
+        ...state,
+        submissions: nextSubmissions,
+        ...(nextScored ? { scoredFields: nextScored } : {}),
+      },
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+/**
+ * Transitions a stopped round (`roundStatus === "ended"`) into `"reviewing"`
+ * after the short capture grace window (1.5s), scoring only written & valid fields.
+ */
+export async function finalizeCategoriesReviewAfterStop(
+  roomCode: string
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    const curStatus = state.roundStatus ?? state.status;
+    if (curStatus !== "ended") return;
+
+    const scoredFields = computeCategoriesAutoScores(
+      state.letter,
+      state.submissions ?? {}
+    );
+
+    tx.update(roomRef, {
+      gameState: {
+        ...state,
+        status: "reviewing",
+        roundStatus: "reviewing",
+        scoredFields,
+        pointsCommitted: false,
+      } satisfies CategoriesGameState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
 export async function submitCategoriesAnswers(
   roomCode: string,
   playerId: PlayerKey,
@@ -1293,16 +1798,10 @@ export async function submitCategoriesAnswers(
     if (room.mode !== "categories") return;
 
     const state = room.gameState as CategoriesGameState;
-    if (state.status !== "playing") return;
+    const curStatus = state.roundStatus ?? state.status;
+    if (curStatus !== "playing") return;
 
-    const cleanAnswers: Record<CategoryFieldKey, string> = {
-      human: (answers.human ?? "").trim().slice(0, 32),
-      animal: (answers.animal ?? "").trim().slice(0, 32),
-      object: (answers.object ?? "").trim().slice(0, 32),
-      plant: (answers.plant ?? "").trim().slice(0, 32),
-      country: (answers.country ?? "").trim().slice(0, 32),
-    };
-
+    const cleanAnswers = sanitizeCategoryAnswers(answers);
     const nextSubmissions: Record<string, CategorySubmission> = {
       ...(state.submissions ?? {}),
       [playerId]: {
@@ -1325,6 +1824,7 @@ export async function submitCategoriesAnswers(
         gameState: {
           ...state,
           status: "reviewing",
+          roundStatus: "reviewing",
           submissions: nextSubmissions,
           scoredFields,
           pointsCommitted: false,
@@ -1344,7 +1844,9 @@ export async function submitCategoriesAnswers(
 }
 
 export async function finishCategoriesRoundForReview(
-  roomCode: string
+  roomCode: string,
+  stopperName = "المضيف",
+  stopperId: PlayerKey = "p1"
 ): Promise<void> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
@@ -1356,20 +1858,20 @@ export async function finishCategoriesRoundForReview(
     if (room.mode !== "categories") return;
 
     const state = room.gameState as CategoriesGameState;
-    if (state.status !== "playing") return;
-
-    const scoredFields = computeCategoriesAutoScores(
-      state.letter,
-      state.submissions ?? {}
-    );
+    const curStatus = state.roundStatus ?? state.status;
+    if (curStatus !== "playing") return;
 
     tx.update(roomRef, {
       gameState: {
         ...state,
-        status: "reviewing",
-        scoredFields,
+        status: "ended",
+        roundStatus: "ended",
+        stoppedBy: stopperId,
+        stoppedByName: stopperName,
+        stoppedAt: serverTimestamp() as unknown as CategoriesGameState["stoppedAt"],
+        stoppedAtMs: Date.now(),
         pointsCommitted: false,
-      } satisfies CategoriesGameState,
+      },
       updatedAt: serverTimestamp(),
     });
   });
@@ -1391,7 +1893,8 @@ export async function setCategoriesFieldScore(
     if (room.mode !== "categories") return;
 
     const state = room.gameState as CategoriesGameState;
-    if (state.status !== "reviewing" || state.pointsCommitted) return;
+    const curStatus = state.roundStatus ?? state.status;
+    if (curStatus !== "reviewing" || state.pointsCommitted) return;
 
     const baseScored =
       state.scoredFields ??
@@ -1458,6 +1961,7 @@ export async function commitCategoriesScores(roomCode: string): Promise<void> {
       gameState: {
         ...state,
         status: "finished",
+        roundStatus: "finished",
         scoredFields,
         pointsCommitted: true,
       } satisfies CategoriesGameState,
@@ -1515,6 +2019,11 @@ export async function startNextCategoriesRound(
         usedLetters: picked.usedLetters,
         roundNumber: (state?.roundNumber ?? 0) + 1,
         status: "playing",
+        roundStatus: "playing",
+        stoppedBy: null,
+        stoppedByName: null,
+        stoppedAt: null,
+        stoppedAtMs: null,
         startedAt: Date.now(),
         durationSec: state?.durationSec ?? 60,
         submissions: {},

@@ -51,6 +51,7 @@ export interface PlayerDoc {
   id?: string;
   name: string;
   role: PlayerRole;
+  clientId?: string;
   score?: number;
   isReady: boolean;
   lastAnswer: string | null;
@@ -152,11 +153,23 @@ export interface CategorySubmission {
   submittedAt: number;
 }
 
+export type CategoriesRoundStatus =
+  | "playing"
+  | "ended"
+  | "reviewing"
+  | "finished";
+
 export interface CategoriesGameState {
   letter: string;
   usedLetters: string[];
   roundNumber: number;
-  status: "playing" | "reviewing" | "finished";
+  status: CategoriesRoundStatus;
+  /** Explicit round lifecycle status ("playing" | "ended" | "reviewing" | "finished") */
+  roundStatus?: CategoriesRoundStatus;
+  stoppedBy?: string | null;
+  stoppedByName?: string | null;
+  stoppedAt?: Timestamp | null;
+  stoppedAtMs?: number | null;
   startedAt: number;
   durationSec: CategoriesTimerDuration;
   submissions: Record<string, CategorySubmission>;
@@ -222,6 +235,8 @@ export interface RoomDoc {
   roundTimer?: RoundTimerState;
   sessionStats?: SessionStats;
   summaryOpen?: boolean;
+  kickedPlayerIds?: string[];
+  kickedClientTokens?: string[];
   updatedAt: Timestamp | null;
 }
 
@@ -231,6 +246,7 @@ export interface RoomSession {
   playerKey: PlayerKey;
   role: PlayerRole;
   name: string;
+  clientId?: string;
 }
 
 export interface ChatMessage {

@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   Award,
   CheckCircle2,
-  Send,
+  Loader2,
+  Lock,
+  OctagonAlert,
   Shuffle,
   Sparkles,
   Timer,
@@ -16,11 +18,14 @@ import {
   CATEGORY_FIELDS,
   commitCategoriesScores,
   computeCategoriesAutoScores,
+  finalizeCategoriesReviewAfterStop,
   finishCategoriesRoundForReview,
+  saveCategoriesDraftOnEnd,
   setCategoriesFieldScore,
   setCategoriesTimerDuration,
   startNextCategoriesRound,
-  submitCategoriesAnswers,
+  stopCategoriesRound,
+  stopCategoriesRoundByTimer,
 } from "@/lib/gameService";
 import type {
   CategoriesGameState,
@@ -79,15 +84,21 @@ export function CategoriesGame({
   const state = room.gameState as CategoriesGameState;
   const letter = state?.letter ?? "أ";
   const roundNumber = state?.roundNumber ?? 1;
-  const status = state?.status ?? "playing";
+  const roundStatus = state?.roundStatus ?? state?.status ?? "playing";
   const durationSec: CategoriesTimerDuration = state?.durationSec ?? 60;
   const startedAt = state?.startedAt ?? Date.now();
   const submissions = state?.submissions ?? {};
   const pointsCommitted = Boolean(state?.pointsCommitted);
   const cycleNotice = state?.cycleNotice ?? null;
+  const stoppedBy = state?.stoppedBy ?? null;
+  const stoppedByName = state?.stoppedByName ?? null;
 
   const isHost = myKey === "p1";
-  const mySubmission = submissions[myKey] ?? null;
+  const isPlaying = roundStatus === "playing";
+  const isEndedFreeze = roundStatus === "ended";
+  const isReviewOrFinished =
+    roundStatus === "reviewing" || roundStatus === "finished";
+
   const totalPlayers = Math.max(2, playersList.length);
   const submittedCount = Object.keys(submissions).length;
 
@@ -96,23 +107,32 @@ export function CategoriesGame({
   });
   const [busy, setBusy] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const autoSubmittedRef = useRef<string>("");
+
+  // Always keep the exact latest keystroke available for instant auto-save on "ended"
+  const draftRef = useRef<Record<CategoryFieldKey, string>>({
+    ...EMPTY_ANSWERS,
+  });
+  const timerStopTriggeredRef = useRef<string>("");
+  const savedOnEndRef = useRef<string>("");
 
   const roundSignature = `${roundNumber}_${letter}_${startedAt}`;
 
-  // Clear local inputs whenever a new round or new letter starts
+  // Reset local inputs cleanly whenever a new round or new letter starts
   useEffect(() => {
-    setDraft({ ...EMPTY_ANSWERS });
-    autoSubmittedRef.current = "";
+    const clean = { ...EMPTY_ANSWERS };
+    draftRef.current = clean;
+    setDraft(clean);
+    timerStopTriggeredRef.current = "";
+    savedOnEndRef.current = "";
   }, [roundNumber, letter]);
 
   // Live countdown ticker while playing
   useEffect(() => {
-    if (status !== "playing" || durationSec <= 0) return;
+    if (!isPlaying || durationSec <= 0) return;
     setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(id);
-  }, [status, durationSec, startedAt]);
+  }, [isPlaying, durationSec, startedAt]);
 
   const totalMs = durationSec * 1000;
   const remainingMs =
@@ -122,49 +142,62 @@ export function CategoriesGame({
   const remainingSec = Math.ceil(remainingMs / 1000);
   const progressPct =
     totalMs > 0 ? Math.max(0, Math.min(100, (remainingMs / totalMs) * 100)) : 0;
-  const isWarning = status === "playing" && durationSec > 0 && remainingSec <= 10 && remainingSec > 0;
-  const isExpired = status === "playing" && durationSec > 0 && remainingSec === 0;
+  const isWarning =
+    isPlaying && durationSec > 0 && remainingSec <= 10 && remainingSec > 0;
+  const isExpired = isPlaying && durationSec > 0 && remainingSec === 0;
 
-  // Auto-submit whatever player typed when timer hits 0, and Host moves round to review
+  // When optional timer reaches 0, transition roundStatus -> "ended" atomically
   useEffect(() => {
-    if (!isExpired || status !== "playing") return;
-    if (autoSubmittedRef.current === roundSignature) return;
-    autoSubmittedRef.current = roundSignature;
+    if (!isExpired || !isPlaying) return;
+    if (timerStopTriggeredRef.current === roundSignature) return;
+    timerStopTriggeredRef.current = roundSignature;
 
-    const runAutoFinish = async () => {
-      try {
-        if (!mySubmission) {
-          await submitCategoriesAnswers(
-            roomCode,
-            myKey,
-            myName,
-            draft,
-            totalPlayers
-          );
-        }
-        if (isHost) {
-          window.setTimeout(() => {
-            void finishCategoriesRoundForReview(roomCode);
-          }, 900);
-        }
-      } catch {
-        // Ignore transient race
-      }
-    };
+    void stopCategoriesRoundByTimer(roomCode).catch(() => {
+      // Ignore concurrent transaction race
+    });
+  }, [isExpired, isPlaying, roundSignature, roomCode]);
 
-    void runAutoFinish();
-  }, [
-    isExpired,
-    status,
-    roundSignature,
-    mySubmission,
-    roomCode,
-    myKey,
-    myName,
-    draft,
-    totalPlayers,
-    isHost,
-  ]);
+  // Instant freeze + automatic draft upload for EVERY player when roundStatus becomes "ended"
+  useEffect(() => {
+    if (!isEndedFreeze) return;
+    if (savedOnEndRef.current === roundSignature) return;
+    savedOnEndRef.current = roundSignature;
+
+    // Immediately save whatever partial or complete answers exist in this player's live state
+    // (Skip re-upload only if this player was the exact stopper whose answers were already committed in the stop tx)
+    if (stoppedBy !== myKey) {
+      void saveCategoriesDraftOnEnd(
+        roomCode,
+        myKey,
+        myName,
+        draftRef.current
+      ).catch(() => {
+        // Ignore transient write error
+      });
+    }
+  }, [isEndedFreeze, roundSignature, stoppedBy, roomCode, myKey, myName]);
+
+  // Short grace window (1.5s) to capture all connected players' last auto-saved drafts, then open review
+  useEffect(() => {
+    if (!isEndedFreeze) return;
+    if (!isHost && stoppedBy !== myKey) return;
+
+    const delayMs = isHost ? 1500 : 1900;
+    const timeoutId = window.setTimeout(() => {
+      void finalizeCategoriesReviewAfterStop(roomCode).catch(() => {
+        // Idempotent transaction — ignore if already finalized
+      });
+    }, delayMs);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [isEndedFreeze, isHost, stoppedBy, myKey, roomCode]);
+
+  const filledCount = useMemo(
+    () => FIELD_META.filter((f) => draft[f.key].trim().length > 0).length,
+    [draft]
+  );
+  const allFieldsFilled = filledCount === FIELD_META.length;
+  const inputsLocked = !isPlaying || busy;
 
   const scoredFields = useMemo(() => {
     if (state?.scoredFields) return state.scoredFields;
@@ -205,28 +238,31 @@ export function CategoriesGame({
     [reviewPlayers]
   );
 
-  async function handleSubmitForm(e: React.FormEvent) {
+  function handleFieldChange(field: CategoryFieldKey, value: string) {
+    if (!isPlaying) return;
+    const next = { ...draftRef.current, [field]: value };
+    draftRef.current = next;
+    setDraft(next);
+  }
+
+  async function handleStopRound(e: React.FormEvent) {
     e.preventDefault();
-    if (mySubmission || busy || status !== "playing") return;
+    if (!isPlaying || !allFieldsFilled || busy) return;
     setBusy(true);
     try {
-      await submitCategoriesAnswers(
-        roomCode,
-        myKey,
-        myName,
-        draft,
-        totalPlayers
-      );
+      await stopCategoriesRound(roomCode, myKey, myName, draftRef.current);
     } finally {
       setBusy(false);
     }
   }
 
   async function handleHostFinishNow() {
-    if (!isHost || busy || status !== "playing") return;
+    if (!isHost || busy || !isPlaying) return;
     setBusy(true);
     try {
-      await finishCategoriesRoundForReview(roomCode);
+      // Save Host's own partial draft too, then stop round so everyone freezes & auto-saves!
+      await finishCategoriesRoundForReview(roomCode, myName, myKey);
+      await saveCategoriesDraftOnEnd(roomCode, myKey, myName, draftRef.current);
     } finally {
       setBusy(false);
     }
@@ -278,6 +314,11 @@ export function CategoriesGame({
     }
   }
 
+  const stopBannerText =
+    stoppedBy === "timer"
+      ? "انتهى وقت الجولة — تم تثبيت الإجابات الحالية"
+      : `أنهى ${stoppedByName || "أحد اللاعبين"} الجولة — تم تثبيت الإجابات الحالية`;
+
   return (
     <section className="cyber-card animate-fade-in-up rounded-3xl p-4 sm:p-5 space-y-4">
       {/* Header & Giant Arabic Letter */}
@@ -308,8 +349,25 @@ export function CategoriesGame({
         </div>
       )}
 
+      {/* Instant Stop Freeze Banner (Visible to all players as soon as roundStatus === "ended") */}
+      {isEndedFreeze && (
+        <div
+          role="status"
+          className="animate-fade-in-up rounded-2xl border-2 border-[var(--th-p1)] bg-[var(--th-p1-soft)] p-3.5 text-center space-y-1.5 glow-pink"
+        >
+          <div className="inline-flex items-center gap-2 text-sm font-black text-[var(--th-p1-text)]">
+            <Lock className="h-4 w-4 shrink-0" />
+            <span>{stopBannerText}</span>
+          </div>
+          <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-[var(--th-text-secondary)]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--th-p2)]" />
+            <span>جاري تجميع آخر ما كتبه اللاعبون والانتقال لشاشة التصحيح...</span>
+          </div>
+        </div>
+      )}
+
       {/* Optional Round Timer (Playing State) */}
-      {status === "playing" && (
+      {isPlaying && (
         <div
           className={`rounded-2xl border p-3 transition-all ${
             isExpired
@@ -363,7 +421,7 @@ export function CategoriesGame({
               <div className="flex items-center justify-between text-xs font-black">
                 <span className="text-[var(--th-text-secondary)]">
                   {isExpired
-                    ? "انتهى الوقت! جاري جمع الإجابات..."
+                    ? "انتهى الوقت! جاري تثبيت الإجابات..."
                     : isWarning
                     ? "أسرع! باقي ثوانٍ قليلة ⏱️"
                     : "الوقت المتبقي"}
@@ -394,93 +452,90 @@ export function CategoriesGame({
         </div>
       )}
 
-      {/* ==================== PLAYING PHASE ==================== */}
-      {status === "playing" ? (
+      {/* ==================== PLAYING & FREEZE PHASE ==================== */}
+      {!isReviewOrFinished ? (
         <div className="space-y-4">
-          {/* Live Submission Progress */}
+          {/* Live Progress Bar */}
           <div className="flex items-center justify-between rounded-xl border border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] px-3 py-2 text-xs font-bold">
             <span className="inline-flex items-center gap-1.5 text-[var(--th-text-secondary)]">
               <Users className="h-4 w-4 text-[var(--th-p2-text)]" />
-              <span>أكملوا التعبئة</span>
+              <span>
+                {isEndedFreeze
+                  ? "تم تثبيت إجابات اللاعبين"
+                  : "أول لاعب يكمل الـ 5 حقول يقدر يضغط «ستوب»!"}
+              </span>
             </span>
-            <span className="cyber-num font-black text-[var(--th-p1-text)]">
-              {submittedCount} / {totalPlayers}
+            <span className="cyber-num shrink-0 font-black text-[var(--th-p1-text)]">
+              {isEndedFreeze
+                ? `${submittedCount} / ${totalPlayers}`
+                : `${filledCount} / 5`}
             </span>
           </div>
 
-          {!mySubmission ? (
-            <form onSubmit={handleSubmitForm} className="space-y-3">
-              {FIELD_META.map((field) => (
+          <form onSubmit={handleStopRound} className="space-y-3">
+            {FIELD_META.map((field) => {
+              const isFilled = draft[field.key].trim().length > 0;
+              return (
                 <div key={field.key} className="space-y-1">
                   <label
                     htmlFor={`cat-${field.key}`}
-                    className="flex items-center gap-1.5 text-xs font-black text-[var(--th-text)]"
+                    className="flex items-center justify-between text-xs font-black text-[var(--th-text)]"
                   >
-                    <span aria-hidden="true">{field.emoji}</span>
-                    <span>{field.label}</span>
-                    <span className="text-[10px] font-bold text-[var(--th-text-muted)]">
-                      (بحرف {letter})
+                    <span className="flex items-center gap-1.5">
+                      <span aria-hidden="true">{field.emoji}</span>
+                      <span>{field.label}</span>
+                      <span className="text-[10px] font-bold text-[var(--th-text-muted)]">
+                        (بحرف {letter})
+                      </span>
                     </span>
+                    {isFilled && (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                    )}
                   </label>
                   <input
                     id={`cat-${field.key}`}
                     type="text"
                     maxLength={32}
+                    disabled={inputsLocked}
+                    readOnly={inputsLocked}
                     value={draft[field.key]}
                     onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        [field.key]: e.target.value,
-                      }))
+                      handleFieldChange(field.key, e.target.value)
                     }
                     placeholder={field.placeholder}
                     autoComplete="off"
-                    className="w-full rounded-xl border border-[var(--th-border)] bg-[var(--th-surface-alt)] px-3.5 py-2.5 text-sm font-bold text-[var(--th-text)] placeholder:text-[var(--th-placeholder)] focus:border-[var(--th-p1)] focus:outline-none focus:ring-2 focus:ring-[var(--th-p1)]/25"
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-sm font-bold text-[var(--th-text)] placeholder:text-[var(--th-placeholder)] transition focus:outline-none ${
+                      isEndedFreeze
+                        ? "cursor-not-allowed border-[var(--th-p1-border)] bg-[var(--th-surface-muted)] opacity-80"
+                        : "border-[var(--th-border)] bg-[var(--th-surface-alt)] focus:border-[var(--th-p1)] focus:ring-2 focus:ring-[var(--th-p1)]/25"
+                    }`}
                   />
                 </div>
-              ))}
+              );
+            })}
 
+            {isPlaying && (
               <button
                 type="submit"
-                disabled={busy}
-                className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--th-p1)] px-5 py-3.5 text-sm font-black text-[var(--th-p1-on)] transition active:scale-[0.98] disabled:opacity-60 glow-pink"
+                disabled={!allFieldsFilled || busy}
+                className={`mt-2 flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-black transition active:scale-[0.98] ${
+                  allFieldsFilled
+                    ? "bg-[var(--th-p1)] text-[var(--th-p1-on)] glow-pink"
+                    : "cursor-not-allowed border border-[var(--th-border-subtle)] bg-[var(--th-surface-muted)] text-[var(--th-text-muted)]"
+                }`}
               >
-                <Send className="h-4 w-4" />
-                <span>خلصت / إرسال الإجابات</span>
+                <OctagonAlert className="h-4 w-4" />
+                <span>
+                  {allFieldsFilled
+                    ? "ستوب / انتهيت!"
+                    : `أكمل جميع الحقول لتفعيل «ستوب» (${filledCount} / 5)`}
+                </span>
               </button>
-            </form>
-          ) : (
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] p-4 text-center space-y-2">
-                <div className="inline-flex items-center gap-1.5 text-sm font-black text-[var(--th-p2-text)]">
-                  <CheckCircle2 className="h-5 w-5" />
-                  <span>تم إرسال إجاباتك بنجاح!</span>
-                </div>
-                <p className="text-xs font-bold text-[var(--th-text-secondary)]">
-                  بانتظار بقية اللاعبين ({submittedCount} / {totalPlayers})...
-                </p>
+            )}
+          </form>
 
-                <div className="mt-2 grid grid-cols-2 gap-1.5 pt-1 text-right text-xs">
-                  {FIELD_META.map((f) => (
-                    <div
-                      key={f.key}
-                      className="rounded-xl border border-[var(--th-border-subtle)] bg-[var(--th-surface)] px-2.5 py-1.5"
-                    >
-                      <span className="text-[10px] font-bold text-[var(--th-text-muted)]">
-                        {f.emoji} {f.label}:
-                      </span>{" "}
-                      <strong className="font-black text-[var(--th-text)]">
-                        {mySubmission.answers[f.key] || "—"}
-                      </strong>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Host early review button */}
-          {isHost && submittedCount > 0 && (
+          {/* Host early stop button (still freezes & auto-saves everyone's live drafts!) */}
+          {isHost && isPlaying && (
             <button
               type="button"
               disabled={busy}
@@ -488,13 +543,19 @@ export function CategoriesGame({
               className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-4 py-3 text-xs font-black text-[var(--th-accent-text)] transition active:scale-[0.98]"
             >
               <Sparkles className="h-4 w-4" />
-              <span>إنهاء الجولة والانتقال للمراجعة الآن</span>
+              <span>إيقاف الجولة الآن وتثبيت إجابات الجميع</span>
             </button>
           )}
         </div>
       ) : (
         /* ==================== REVIEW & SCORING PHASE ==================== */
         <div className="space-y-4 animate-fade-in-up">
+          {stoppedByName && (
+            <div className="rounded-xl border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] px-3 py-2 text-center text-xs font-black text-[var(--th-p1-text)]">
+              🛑 {stopBannerText}
+            </div>
+          )}
+
           {/* Round Standings Summary */}
           <div className="rounded-2xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] p-3.5 space-y-2">
             <div className="flex items-center justify-between">
@@ -527,7 +588,7 @@ export function CategoriesGame({
             {isHost && !pointsCommitted && (
               <p className="text-[10px] font-bold text-[var(--th-text-secondary)]">
                 تلميح للمضيف: اضغط على نقطة أي إجابة بالأسفل لتعديلها (10 فريد /
-                5 مكرر / 0 غير مطابق) ثم اضغط «اعتماد النقاط».
+                5 مكرر / 0 فارغ أو غير مطابق) ثم اضغط «اعتماد النقاط».
               </p>
             )}
           </div>
@@ -565,7 +626,7 @@ export function CategoriesGame({
                                 : "text-[var(--th-text-muted)]"
                             }`}
                           >
-                            {ans || "لم يكتب إجابة"}
+                            {ans || "فارغ (لم يكتب)"}
                           </span>
                         </div>
 

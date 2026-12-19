@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   User,
   Users,
+  UserX,
   Video,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
@@ -55,6 +56,7 @@ interface RoomHeaderProps {
   onToggleSpicy?: (enabled: boolean) => void;
   onResync?: () => Promise<void> | void;
   onOpenSummary?: () => void;
+  onRequestKickPlayer?: (playerId: PlayerKey, playerName: string) => void;
   onExit?: () => void;
 }
 
@@ -92,6 +94,7 @@ export function RoomHeader({
   onToggleSpicy,
   onResync,
   onOpenSummary,
+  onRequestKickPlayer,
   onExit,
 }: RoomHeaderProps) {
   const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
@@ -373,6 +376,17 @@ export function RoomHeader({
                   <span className="cyber-num rounded-md bg-[var(--th-surface)] px-1.5 py-0.5 text-[11px] font-black text-[var(--th-p1)]">
                     {score}
                   </span>
+                  {isHost && pid !== "p1" && onRequestKickPlayer && (
+                    <button
+                      type="button"
+                      onClick={() => onRequestKickPlayer(pid, player.name)}
+                      title={`طرد ${player.name}`}
+                      aria-label={`طرد ${player.name}`}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-rose-500/40 bg-rose-500/15 text-rose-500 transition hover:bg-rose-600 hover:text-white active:scale-90"
+                    >
+                      <UserX className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -425,12 +439,25 @@ export function RoomHeader({
 
           {/* Guest Score + Presence (p2) */}
           <div
-            className={`flex flex-col items-center rounded-xl border px-2 py-1.5 ${
+            className={`relative flex flex-col items-center rounded-xl border px-2 py-1.5 ${
               myKey === "p2"
                 ? "border-[var(--th-p2-border)] bg-[var(--th-p2-soft)]"
                 : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)]"
             }`}
           >
+            {isHost && players.p2 && onRequestKickPlayer && (
+              <button
+                type="button"
+                onClick={() =>
+                  onRequestKickPlayer("p2", players.p2?.name || "الضيف")
+                }
+                title={`طرد ${players.p2.name}`}
+                aria-label={`طرد ${players.p2.name}`}
+                className="absolute top-1 left-1 inline-flex h-5 w-5 items-center justify-center rounded-md border border-rose-500/40 bg-rose-500/15 text-rose-500 transition hover:bg-rose-600 hover:text-white active:scale-90"
+              >
+                <UserX className="h-3 w-3" />
+              </button>
+            )}
             <span className="max-w-full truncate text-[11px] font-bold text-[var(--th-p2-text)]">
               {guestDisplayName}
             </span>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -9,6 +9,8 @@ import {
   Loader2,
   Sparkles,
   UserPlus,
+  UserX,
+  X,
   Zap,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
@@ -33,6 +35,20 @@ export default function HomePage() {
   const [roomCode, setRoomCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [kickedNotice, setKickedNotice] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("kicked") === "1") {
+      setKickedNotice(true);
+      try {
+        window.history.replaceState({}, "", "/");
+      } catch {
+        // Ignore history errors
+      }
+    }
+  }, []);
 
   async function handleCreateRoom(e: React.FormEvent) {
     e.preventDefault();
@@ -84,6 +100,27 @@ export default function HomePage() {
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-between px-4 py-5 sm:py-8">
       <div className="space-y-5">
+        {/* Kicked Player Redirect Banner */}
+        {kickedNotice && (
+          <div
+            role="alert"
+            className="cyber-card-pink animate-fade-in-up flex items-center justify-between gap-2.5 rounded-2xl border-2 border-rose-500 px-4 py-3 text-xs font-black text-[var(--th-p1-banner-text)]"
+          >
+            <div className="flex items-center gap-2">
+              <UserX className="h-4 w-4 shrink-0 text-rose-500" />
+              <span>تم طردك من الغرفة بواسطة المضيف</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setKickedNotice(false)}
+              aria-label="إغلاق التنبيه"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--th-surface-alt)] text-[var(--th-text-muted)] hover:text-[var(--th-text)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Prominent Adaptive Hero Logo */}
         <header className="flex flex-col items-center pt-1 text-center animate-fade-in-up">
           <CyberLogo variant="hero" />
