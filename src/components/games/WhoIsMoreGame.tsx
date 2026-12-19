@@ -8,7 +8,8 @@ import {
   HeartHandshake,
   Sparkles,
 } from "lucide-react";
-import { WHO_IS_MORE_QUESTIONS } from "@/lib/couplesData";
+import { WHO_IS_MORE_ITEMS } from "@/lib/couplesData";
+import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   nextWhoIsMoreQuestion,
   submitWhoIsMoreAnswer,
@@ -38,8 +39,9 @@ export function WhoIsMoreGame({
   const order = state?.order ?? [0];
   const step = state?.step ?? 0;
   const questionIdx = order[step % order.length] ?? 0;
-  const questionText =
-    WHO_IS_MORE_QUESTIONS[questionIdx] ?? WHO_IS_MORE_QUESTIONS[0];
+  const questionItem = WHO_IS_MORE_ITEMS[questionIdx] ?? WHO_IS_MORE_ITEMS[0];
+  const questionText = questionItem.text;
+  const isSpicy = Boolean(questionItem.spicy);
 
   const myAnswer = state?.answers?.[myKey] ?? null;
   const partnerAnswer = state?.answers?.[otherKey] ?? null;
@@ -85,12 +87,23 @@ export function WhoIsMoreGame({
           </h2>
         </div>
         <span className="cyber-num rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1 text-xs font-black text-[var(--th-accent-text)]">
-          {step + 1} / {WHO_IS_MORE_QUESTIONS.length}
+          {step + 1} / {order.length}
         </span>
       </div>
 
       {/* Question Card */}
-      <div className="rounded-2xl border border-[var(--th-p2-border)] bg-[var(--th-surface-alt)] p-5 text-center">
+      <div
+        className={`rounded-2xl border-2 p-5 text-center transition-colors ${
+          isSpicy
+            ? "border-[var(--th-p1)] bg-[var(--th-p1-soft)] glow-pink"
+            : "border-[var(--th-p2-border)] bg-[var(--th-surface-alt)]"
+        }`}
+      >
+        {isSpicy && (
+          <div className="mb-3 flex justify-center">
+            <SpicyBadge />
+          </div>
+        )}
         <p className="text-lg sm:text-xl font-black leading-relaxed text-[var(--th-text)]">
           {questionText}
         </p>

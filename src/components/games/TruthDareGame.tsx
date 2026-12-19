@@ -10,7 +10,8 @@ import {
   SkipForward,
 } from "lucide-react";
 import { RoundTimer } from "@/components/RoundTimer";
-import { DARE_CARDS, TRUTH_CARDS } from "@/lib/couplesData";
+import { SpicyBadge } from "@/components/SpicyBadge";
+import { DARE_ITEMS, TRUTH_ITEMS } from "@/lib/couplesData";
 import {
   completeTruthOrDareCard,
   drawTruthOrDareCard,
@@ -46,12 +47,14 @@ export function TruthDareGame({
   const p2Skips = state?.skipsRemaining?.p2 ?? 2;
 
   const hasCard = state?.cardType !== null && state?.cardIndex !== null;
-  const cardText =
+  const activeItem =
     state?.cardType === "truth" && state.cardIndex !== null
-      ? TRUTH_CARDS[state.cardIndex] ?? TRUTH_CARDS[0]
+      ? TRUTH_ITEMS[state.cardIndex] ?? TRUTH_ITEMS[0]
       : state?.cardType === "dare" && state.cardIndex !== null
-      ? DARE_CARDS[state.cardIndex] ?? DARE_CARDS[0]
+      ? DARE_ITEMS[state.cardIndex] ?? DARE_ITEMS[0]
       : null;
+  const cardText = activeItem?.text ?? null;
+  const isSpicy = Boolean(activeItem?.spicy);
 
   async function handleDraw(type: "truth" | "dare") {
     if (!isMyTurn || busy) return;
@@ -240,18 +243,21 @@ export function TruthDareGame({
                 : "border-[var(--th-p2)] bg-[var(--th-p2-soft)] glow-cyan"
             }`}
           >
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--th-border-subtle)] bg-[var(--th-surface-solid)] px-3.5 py-1 text-xs font-black">
-              {state.cardType === "truth" ? (
-                <>
-                  <MessageCircleHeart className="h-4 w-4 text-[var(--th-p1)]" />
-                  <span className="text-[var(--th-p1-text)]">بطاقة صراحة</span>
-                </>
-              ) : (
-                <>
-                  <Flame className="h-4 w-4 text-[var(--th-p2)]" />
-                  <span className="text-[var(--th-p2-text)]">بطاقة تحدٍ</span>
-                </>
-              )}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--th-border-subtle)] bg-[var(--th-surface-solid)] px-3.5 py-1 text-xs font-black">
+                {state.cardType === "truth" ? (
+                  <>
+                    <MessageCircleHeart className="h-4 w-4 text-[var(--th-p1)]" />
+                    <span className="text-[var(--th-p1-text)]">بطاقة صراحة</span>
+                  </>
+                ) : (
+                  <>
+                    <Flame className="h-4 w-4 text-[var(--th-p2)]" />
+                    <span className="text-[var(--th-p2-text)]">بطاقة تحدٍ</span>
+                  </>
+                )}
+              </div>
+              {isSpicy && <SpicyBadge />}
             </div>
 
             <p className="mt-5 min-h-[96px] flex items-center justify-center text-lg sm:text-xl font-black leading-relaxed text-[var(--th-text)]">

@@ -9,7 +9,8 @@ import {
   Send,
   Sparkles,
 } from "lucide-react";
-import { MIND_MELD_QUESTIONS } from "@/lib/couplesData";
+import { MIND_MELD_ITEMS } from "@/lib/couplesData";
+import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   awardMindMeldMatch,
   nextMindMeldQuestion,
@@ -42,8 +43,9 @@ export function MindMeldGame({
   const order = state?.order ?? [0];
   const step = state?.step ?? 0;
   const questionIdx = order[step % order.length] ?? 0;
-  const questionText =
-    MIND_MELD_QUESTIONS[questionIdx] ?? MIND_MELD_QUESTIONS[0];
+  const questionItem = MIND_MELD_ITEMS[questionIdx] ?? MIND_MELD_ITEMS[0];
+  const questionText = questionItem.text;
+  const isSpicy = Boolean(questionItem.spicy);
 
   const myAnswer = state?.answers?.[myKey] ?? null;
   const partnerAnswer = state?.answers?.[otherKey] ?? null;
@@ -98,12 +100,23 @@ export function MindMeldGame({
           </h2>
         </div>
         <span className="cyber-num rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1 text-xs font-black text-[var(--th-accent-text)]">
-          {step + 1} / {MIND_MELD_QUESTIONS.length}
+          {step + 1} / {order.length}
         </span>
       </div>
 
       {/* Question Card */}
-      <div className="rounded-2xl border border-[var(--th-accent-border)] bg-[var(--th-surface-alt)] p-5 text-center">
+      <div
+        className={`rounded-2xl border-2 p-5 text-center transition-colors ${
+          isSpicy
+            ? "border-[var(--th-p1)] bg-[var(--th-p1-soft)] glow-pink"
+            : "border-[var(--th-accent-border)] bg-[var(--th-surface-alt)]"
+        }`}
+      >
+        {isSpicy && (
+          <div className="mb-3 flex justify-center">
+            <SpicyBadge />
+          </div>
+        )}
         <p className="text-lg sm:text-xl font-black leading-relaxed text-[var(--th-text)]">
           {questionText}
         </p>

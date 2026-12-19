@@ -7,10 +7,12 @@ import {
   Check,
   Copy,
   Crown,
+  Flame,
   HeartHandshake,
   Link2,
   Palette,
   RefreshCw,
+  ShieldCheck,
   User,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
@@ -26,8 +28,10 @@ interface RoomHeaderProps {
   players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
   myKey: PlayerKey;
   themeBusy?: boolean;
+  spicyBusy?: boolean;
   resyncing?: boolean;
   onChangeTheme: (theme: ThemeId) => void;
+  onToggleSpicy?: (enabled: boolean) => void;
   onResync?: () => Promise<void> | void;
   onOpenSummary?: () => void;
   onExit?: () => void;
@@ -55,8 +59,10 @@ export function RoomHeader({
   players,
   myKey,
   themeBusy = false,
+  spicyBusy = false,
   resyncing = false,
   onChangeTheme,
+  onToggleSpicy,
   onResync,
   onOpenSummary,
   onExit,
@@ -77,6 +83,7 @@ export function RoomHeader({
   const activeTheme: ThemeId = isValidTheme(room.theme)
     ? room.theme
     : DEFAULT_THEME;
+  const spicyActive = Boolean(room.spicyMode);
 
   const hostOnline = isPlayerOnline(players.p1, myKey === "p1", nowMs);
   const guestOnline = isPlayerOnline(players.p2, myKey === "p2", nowMs);
@@ -301,20 +308,73 @@ export function RoomHeader({
         </div>
       </div>
 
-      {/* Row 4: Room Theme Switcher (Host controls synced room theme; Guest sees active theme) */}
-      <div className="flex items-center justify-between gap-2 border-t border-[var(--th-border-subtle)] pt-2">
-        <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--th-text-muted)]">
-          <Palette className="h-3.5 w-3.5 text-[var(--th-p1)]" />
-          <span>ثيم الغرفة</span>
-        </span>
-        <div className={isHost ? "flex-1 max-w-[260px]" : ""}>
-          <ThemeSwitcher
-            compact
-            value={activeTheme}
-            disabled={themeBusy}
-            readOnly={!isHost}
-            onChange={onChangeTheme}
-          />
+      {/* Row 4: Room Theme Switcher + Spicy Mode Level Control */}
+      <div className="space-y-2 border-t border-[var(--th-border-subtle)] pt-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--th-text-muted)]">
+            <Palette className="h-3.5 w-3.5 text-[var(--th-p1)]" />
+            <span>ثيم الغرفة</span>
+          </span>
+          <div className={isHost ? "flex-1 max-w-[260px]" : ""}>
+            <ThemeSwitcher
+              compact
+              value={activeTheme}
+              disabled={themeBusy}
+              readOnly={!isHost}
+              onChange={onChangeTheme}
+            />
+          </div>
+        </div>
+
+        {/* Spicy Questions Pack Toggle (Host controls; Guest sees live indicator) */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--th-text-muted)]">
+            <Flame className="h-3.5 w-3.5 text-[var(--th-p1)]" />
+            <span>حزمة «محرج جداً»</span>
+          </span>
+
+          {isHost && onToggleSpicy ? (
+            <button
+              type="button"
+              disabled={spicyBusy}
+              onClick={() => onToggleSpicy(!spicyActive)}
+              aria-pressed={spicyActive}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-black transition active:scale-95 disabled:opacity-60 ${
+                spicyActive
+                  ? "border-[var(--th-p1)] bg-[var(--th-p1)] text-[var(--th-p1-on)] glow-pink"
+                  : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text-secondary)] hover:border-[var(--th-p1-border)] hover:text-[var(--th-text)]"
+              }`}
+            >
+              {spicyActive ? (
+                <>
+                  <Flame className="h-3.5 w-3.5" />
+                  <span>مفعّلة (جريء) • إيقاف</span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--th-p2-text)]" />
+                  <span>عادي • تفعيل محرج جداً</span>
+                </>
+              )}
+            </button>
+          ) : (
+            <span
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-black ${
+                spicyActive
+                  ? "border-[var(--th-p1)] bg-[var(--th-p1-soft)] text-[var(--th-p1-text)]"
+                  : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text-muted)]"
+              }`}
+            >
+              {spicyActive ? (
+                <>
+                  <Flame className="h-3 w-3" />
+                  <span>محرج جداً مفعّل</span>
+                </>
+              ) : (
+                <span>المستوى العادي</span>
+              )}
+            </span>
+          )}
         </div>
       </div>
     </header>

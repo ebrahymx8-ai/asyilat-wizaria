@@ -139,6 +139,7 @@ export interface RoomDoc {
   status: RoomStatus;
   mode: GameMode;
   theme?: ThemeId;
+  spicyMode?: boolean;
   currentTurn: PlayerKey;
   scores: RoomScores;
   gameState: GameStatePayload;

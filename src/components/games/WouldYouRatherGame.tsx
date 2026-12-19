@@ -8,7 +8,8 @@ import {
   HeartHandshake,
   Zap,
 } from "lucide-react";
-import { WOULD_YOU_RATHER_QUESTIONS } from "@/lib/couplesData";
+import { WOULD_YOU_RATHER_ITEMS } from "@/lib/couplesData";
+import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   nextWouldYouRatherQuestion,
   submitWouldYouRatherAnswer,
@@ -38,8 +39,8 @@ export function WouldYouRatherGame({
   const order = state?.order ?? [0];
   const step = state?.step ?? 0;
   const questionIdx = order[step % order.length] ?? 0;
-  const item =
-    WOULD_YOU_RATHER_QUESTIONS[questionIdx] ?? WOULD_YOU_RATHER_QUESTIONS[0];
+  const item = WOULD_YOU_RATHER_ITEMS[questionIdx] ?? WOULD_YOU_RATHER_ITEMS[0];
+  const isSpicy = Boolean(item.spicy);
 
   const myAnswer = state?.answers?.[myKey] ?? null;
   const partnerAnswer = state?.answers?.[otherKey] ?? null;
@@ -83,9 +84,12 @@ export function WouldYouRatherGame({
             لو خيروك الثنائي
           </h2>
         </div>
-        <span className="cyber-num rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1 text-xs font-black text-[var(--th-accent-text)]">
-          {step + 1} / {WOULD_YOU_RATHER_QUESTIONS.length}
-        </span>
+        <div className="flex items-center gap-2">
+          {isSpicy && <SpicyBadge compact />}
+          <span className="cyber-num rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3 py-1 text-xs font-black text-[var(--th-accent-text)]">
+            {step + 1} / {order.length}
+          </span>
+        </div>
       </div>
 
       {/* Option A Card (P1 Accent) */}

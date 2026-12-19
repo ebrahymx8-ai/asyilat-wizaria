@@ -39,6 +39,7 @@ import {
   skipCurrentQuestionAsHost,
   subscribeToPlayers,
   subscribeToRoom,
+  toggleRoomSpicyMode,
   updateRoomTheme,
 } from "@/lib/gameService";
 import { DEFAULT_THEME, isValidTheme, type ThemeId } from "@/lib/themes";
@@ -73,6 +74,7 @@ export default function RoomPage() {
   const [joining, setJoining] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [themeBusy, setThemeBusy] = useState(false);
+  const [spicyBusy, setSpicyBusy] = useState(false);
   const [resyncing, setResyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -194,6 +196,22 @@ export default function RoomPage() {
       );
     } finally {
       setThemeBusy(false);
+    }
+  }
+
+  async function handleToggleSpicyMode(enabled: boolean) {
+    if (!session || session.playerKey !== "p1" || spicyBusy) return;
+    setSpicyBusy(true);
+    try {
+      await toggleRoomSpicyMode(roomCode, enabled);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "تعذر تغيير مستوى الأسئلة حالياً."
+      );
+    } finally {
+      setSpicyBusy(false);
     }
   }
 
@@ -439,8 +457,10 @@ export default function RoomPage() {
         players={players}
         myKey={session.playerKey}
         themeBusy={themeBusy}
+        spicyBusy={spicyBusy}
         resyncing={resyncing}
         onChangeTheme={handleChangeTheme}
+        onToggleSpicy={handleToggleSpicyMode}
         onResync={handleResyncRoom}
         onOpenSummary={() => void handleOpenSummary(false)}
         onExit={() => router.push("/")}
