@@ -16,7 +16,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { getDbOrThrow } from "./firebase";
-import { MEMORY_SYMBOLS } from "./couplesData";
+import { CATEGORIES_LETTERS, MEMORY_SYMBOLS } from "./couplesData";
 import {
   drawRandomQuestionId,
   findDilemmaById,
@@ -34,6 +34,10 @@ import {
   type SectionId,
 } from "./sections";
 import type {
+  CategoriesGameState,
+  CategoriesTimerDuration,
+  CategoryFieldKey,
+  CategorySubmission,
   ChatMessage,
   GameMode,
   GameStatePayload,
@@ -44,6 +48,8 @@ import type {
   PlayerKey,
   PlayerRole,
   RoomDoc,
+  RoomPlayersState,
+  RoomScores,
   RoomSession,
   RoundTimerState,
   SessionStats,
@@ -59,9 +65,18 @@ const ROOMS_COLLECTION = "couples_rooms";
 const SESSION_PREFIX = "asyilat_wizaria_session_";
 const MAX_HIGHLIGHTS = 14;
 const CYCLE_RECYCLE_MESSAGE = "بدأت جولة أسئلة جديدة ✨";
+const LETTERS_RECYCLE_MESSAGE = "بدأت دورة حروف جديدة ✨";
+
+export const CATEGORY_FIELDS: CategoryFieldKey[] = [
+  "human",
+  "animal",
+  "object",
+  "plant",
+  "country",
+];
 
 /* =========================================================
-   Helpers: Shuffling, Stats, Timer & Session Storage
+   Helpers: Shuffling, Arabic Letter Matching, Scores & Storage
    ========================================================= */
 
 function createShuffledIndices(length: number): number[] {
@@ -73,7 +88,7 @@ function createShuffledIndices(length: number): number[] {
   return arr;
 }
 
-function getOtherPlayer(player: PlayerKey): PlayerKey {
+function getOtherTwoPlayer(player: PlayerKey): "p1" | "p2" {
   return player === "p1" ? "p2" : "p1";
 }
 
@@ -105,6 +120,168 @@ function refreshTimerIfActive(timer?: RoundTimerState): RoundTimerState {
   };
 }
 
+function addPlayerScore(
+  scores: RoomScores,
+  playerId: PlayerKey,
+  delta: number
+): RoomScores {
+  const byPlayer: Record<string, number> = {
+    p1: scores.byPlayer?.p1 ?? scores.p1 ?? 0,
+    p2: scores.byPlayer?.p2 ?? scores.p2 ?? 0,
+    ...(scores.byPlayer ?? {}),
+  };
+  byPlayer[playerId] = (byPlayer[playerId] ?? 0) + delta;
+
+  return {
+    ...scores,
+    p1: byPlayer.p1 ?? scores.p1 ?? 0,
+    p2: byPlayer.p2 ?? scores.p2 ?? 0,
+    byPlayer,
+  };
+}
+
+export function getPlayerScore(scores: RoomScores | undefined, playerId: string): number {
+  if (!scores) return 0;
+  if (scores.byPlayer && typeof scores.byPlayer[playerId] === "number") {
+    return scores.byPlayer[playerId];
+  }
+  if (playerId === "p1") return scores.p1 ?? 0;
+  if (playerId === "p2") return scores.p2 ?? 0;
+  return 0;
+}
+
+function sortPlayersList(players: PlayerDoc[]): PlayerDoc[] {
+  return [...players].sort((a, b) => {
+    if (a.id === "p1" || a.role === "host") return -1;
+    if (b.id === "p1" || b.role === "host") return 1;
+    const aNum = Number((a.id ?? "").replace(/^p/, "")) || 999;
+    const bNum = Number((b.id ?? "").replace(/^p/, "")) || 999;
+    if (aNum !== bNum) return aNum - bNum;
+    const aTime = a.joinedAt?.toMillis?.() ?? 0;
+    const bTime = b.joinedAt?.toMillis?.() ?? 0;
+    return aTime - bTime;
+  });
+}
+
+function buildPlayersStateFromDocs(
+  docs: Array<{ id: string; data: PlayerDoc }>
+): RoomPlayersState {
+  const byId: Record<string, PlayerDoc> = {};
+  const rawList: PlayerDoc[] = [];
+
+  for (const item of docs) {
+    const merged: PlayerDoc = { ...item.data, id: item.id };
+    byId[item.id] = merged;
+    rawList.push(merged);
+  }
+
+  const list = sortPlayersList(rawList);
+  return {
+    list,
+    p1: byId.p1 ?? null,
+    p2: byId.p2 ?? null,
+    byId,
+  };
+}
+
+/* ---------- Arabic Letter Normalization for Categories Scoring ---------- */
+
+function normalizeArabicText(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "") // strip harakat & tatweel
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/\s+/g, " ");
+}
+
+function normalizeLetterTarget(letter: string): string {
+  return normalizeArabicText(letter).charAt(0);
+}
+
+function wordMatchesRoundLetter(rawWord: string, roundLetter: string): boolean {
+  const clean = normalizeArabicText(rawWord);
+  if (!clean) return false;
+  const target = normalizeLetterTarget(roundLetter);
+  if (clean.startsWith(target)) return true;
+  // Allow definite article "ال" (e.g. "السعودية" for letter س)
+  if (clean.startsWith("ال") && clean.length > 2 && clean.charAt(2) === target) {
+    return true;
+  }
+  return false;
+}
+
+export function computeCategoriesAutoScores(
+  letter: string,
+  submissions: Record<string, CategorySubmission>
+): Record<string, Record<CategoryFieldKey, number>> {
+  const playerIds = Object.keys(submissions);
+  const result: Record<string, Record<CategoryFieldKey, number>> = {};
+
+  for (const pid of playerIds) {
+    result[pid] = { human: 0, animal: 0, object: 0, plant: 0, country: 0 };
+  }
+
+  for (const field of CATEGORY_FIELDS) {
+    const normalizedCounts: Record<string, number> = {};
+    const validPerPlayer: Record<string, string | null> = {};
+
+    for (const pid of playerIds) {
+      const raw = submissions[pid]?.answers?.[field] ?? "";
+      if (wordMatchesRoundLetter(raw, letter)) {
+        let norm = normalizeArabicText(raw);
+        if (norm.startsWith("ال") && norm.length > 2) {
+          norm = norm.slice(2);
+        }
+        validPerPlayer[pid] = norm;
+        normalizedCounts[norm] = (normalizedCounts[norm] ?? 0) + 1;
+      } else {
+        validPerPlayer[pid] = null;
+      }
+    }
+
+    for (const pid of playerIds) {
+      const norm = validPerPlayer[pid];
+      if (!norm) {
+        result[pid][field] = 0;
+      } else {
+        result[pid][field] = (normalizedCounts[norm] ?? 0) > 1 ? 5 : 10;
+      }
+    }
+  }
+
+  return result;
+}
+
+function pickRandomArabicLetter(
+  usedLetters: string[] = [],
+  previousLetter?: string | null
+): { letter: string; usedLetters: string[]; recycled: boolean } {
+  const usedSet = new Set(usedLetters);
+  const unused = CATEGORIES_LETTERS.filter((l) => !usedSet.has(l));
+
+  if (unused.length > 0) {
+    const chosen = unused[Math.floor(Math.random() * unused.length)];
+    return {
+      letter: chosen,
+      usedLetters: [...usedLetters, chosen],
+      recycled: false,
+    };
+  }
+
+  const candidates =
+    CATEGORIES_LETTERS.length > 1 && previousLetter
+      ? CATEGORIES_LETTERS.filter((l) => l !== previousLetter)
+      : CATEGORIES_LETTERS;
+  const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+  return {
+    letter: chosen,
+    usedLetters: [chosen],
+    recycled: true,
+  };
+}
+
 export function saveRoomSession(session: RoomSession): void {
   if (typeof window === "undefined") return;
   try {
@@ -113,7 +290,7 @@ export function saveRoomSession(session: RoomSession): void {
     window.sessionStorage.setItem(key, value);
     window.localStorage.setItem(key, value);
   } catch {
-    // Ignore storage quota errors in private browsing
+    // Ignore storage quota errors
   }
 }
 
@@ -128,7 +305,8 @@ export function loadRoomSession(roomCode: string): RoomSession | null {
     if (
       parsed &&
       parsed.roomCode === roomCode &&
-      (parsed.playerKey === "p1" || parsed.playerKey === "p2") &&
+      typeof parsed.playerKey === "string" &&
+      /^p\d+$/.test(parsed.playerKey) &&
       typeof parsed.name === "string"
     ) {
       return parsed;
@@ -151,20 +329,38 @@ export function clearRoomSession(roomCode: string): void {
 }
 
 /* =========================================================
-   Initial Game State Builders (Pure Random + usedQuestionIds)
+   Initial Game State Builders
    ========================================================= */
 
 export function buildInitialGameState(
   mode: GameMode,
-  previousXoStarter?: PlayerKey,
+  previousXoStarter?: "p1" | "p2",
   previousXoRound?: number,
   spicyMode = false,
   section: SectionId = DEFAULT_SECTION
 ): { gameState: GameStatePayload; currentTurn: PlayerKey } {
+  const safeSpicy = isSpicyAllowedForSection(section) && spicyMode;
+
   switch (mode) {
+    case "categories": {
+      const picked = pickRandomArabicLetter([], null);
+      const state: CategoriesGameState = {
+        letter: picked.letter,
+        usedLetters: picked.usedLetters,
+        roundNumber: 1,
+        status: "playing",
+        startedAt: Date.now(),
+        durationSec: 60,
+        submissions: {},
+        pointsCommitted: false,
+        cycleNotice: null,
+      };
+      return { gameState: state, currentTurn: "p1" };
+    }
+
     case "xo": {
-      const starter: PlayerKey = previousXoStarter
-        ? getOtherPlayer(previousXoStarter)
+      const starter: "p1" | "p2" = previousXoStarter
+        ? getOtherTwoPlayer(previousXoStarter)
         : "p1";
       const state: XoGameState = {
         board: Array(9).fill(null),
@@ -180,13 +376,13 @@ export function buildInitialGameState(
       const draw = drawRandomQuestionId(
         getWhoIsMorePool(section),
         [],
-        spicyMode
+        safeSpicy
       );
       const state: WhoIsMoreState = {
         currentQuestionId: draw.questionId,
         usedQuestionIds: draw.usedQuestionIds,
         cycleNotice: null,
-        answers: { p1: null, p2: null },
+        answers: {},
         revealed: false,
         matched: null,
       };
@@ -197,13 +393,13 @@ export function buildInitialGameState(
       const draw = drawRandomQuestionId(
         getWouldYouRatherPool(section),
         [],
-        spicyMode
+        safeSpicy
       );
       const state: WouldYouRatherState = {
         currentQuestionId: draw.questionId,
         usedQuestionIds: draw.usedQuestionIds,
         cycleNotice: null,
-        answers: { p1: null, p2: null },
+        answers: {},
         revealed: false,
         matched: null,
       };
@@ -245,13 +441,13 @@ export function buildInitialGameState(
       const draw = drawRandomQuestionId(
         getMindMeldPool(section),
         [],
-        spicyMode
+        safeSpicy
       );
       const state: MindMeldState = {
         currentQuestionId: draw.questionId,
         usedQuestionIds: draw.usedQuestionIds,
         cycleNotice: null,
-        answers: { p1: null, p2: null },
+        answers: {},
         revealed: false,
         pointAwarded: false,
       };
@@ -265,7 +461,7 @@ export function buildInitialGameState(
 }
 
 /* =========================================================
-   Room Creation, Joining, Presence & Realtime Subscriptions
+   Room Creation, Multiplayer Joining, Presence & Subscriptions
    ========================================================= */
 
 export async function createRoom(
@@ -309,6 +505,7 @@ export async function createRoom(
       p1: 0,
       p2: 0,
       matchCount: 0,
+      byPlayer: { p1: 0 },
     },
     gameState: {},
     roundTimer: {
@@ -325,8 +522,10 @@ export async function createRoom(
   });
 
   await setDoc(hostPlayerRef, {
+    id: "p1",
     name: cleanName,
     role: "host",
+    score: 0,
     isReady: true,
     lastAnswer: null,
     joinedAt: serverTimestamp(),
@@ -365,25 +564,69 @@ export async function joinRoom(
     throw new Error("لم يتم العثور على غرفة بهذا الرقم. تأكد من رقم الضيف.");
   }
 
-  const guestPlayerRef = doc(db, ROOMS_COLLECTION, roomCode, "players", "p2");
+  const roomData = roomSnap.data() as RoomDoc;
+  const section = resolveRoomSection(roomData);
+
+  // Determine unique playerKey:
+  // - Couples section remains 2-player (p1 & p2).
+  // - Boys, Girls, Kids sections support unlimited multiplayer (p2, p3, p4, ...).
+  let assignedKey: PlayerKey = "p2";
+  if (section !== "couples") {
+    const playersCol = collection(db, ROOMS_COLLECTION, roomCode, "players");
+    const existingSnap = await getDocs(playersCol);
+    const existingIds = new Set<string>();
+    existingSnap.forEach((d) => existingIds.add(d.id));
+
+    let n = 2;
+    while (existingIds.has(`p${n}`)) {
+      n += 1;
+    }
+    assignedKey = `p${n}`;
+  }
+
+  const guestPlayerRef = doc(
+    db,
+    ROOMS_COLLECTION,
+    roomCode,
+    "players",
+    assignedKey
+  );
 
   await setDoc(guestPlayerRef, {
+    id: assignedKey,
     name: cleanName,
     role: "guest",
+    score: 0,
     isReady: true,
     lastAnswer: null,
     joinedAt: serverTimestamp(),
     lastSeen: serverTimestamp(),
   });
 
-  await updateDoc(roomRef, {
-    status: "active",
-    updatedAt: serverTimestamp(),
+  // Update room status & register player in scores.byPlayer
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const cur = snap.data() as RoomDoc;
+    const nextByPlayer = {
+      p1: cur.scores?.byPlayer?.p1 ?? cur.scores?.p1 ?? 0,
+      ...(cur.scores?.byPlayer ?? {}),
+      [assignedKey]: cur.scores?.byPlayer?.[assignedKey] ?? 0,
+    };
+
+    tx.update(roomRef, {
+      status: "active",
+      scores: {
+        ...cur.scores,
+        byPlayer: nextByPlayer,
+      },
+      updatedAt: serverTimestamp(),
+    });
   });
 
   const session: RoomSession = {
     roomCode,
-    playerKey: "p2",
+    playerKey: assignedKey,
     role: "guest",
     name: cleanName,
   };
@@ -416,7 +659,7 @@ export function subscribeToRoom(
 
 export function subscribeToPlayers(
   roomCode: string,
-  onData: (players: { p1: PlayerDoc | null; p2: PlayerDoc | null }) => void,
+  onData: (players: RoomPlayersState) => void,
   onError?: (err: Error) => void
 ): Unsubscribe {
   const db = getDbOrThrow();
@@ -425,13 +668,11 @@ export function subscribeToPlayers(
   return onSnapshot(
     playersCol,
     (snapshot) => {
-      let p1: PlayerDoc | null = null;
-      let p2: PlayerDoc | null = null;
+      const docs: Array<{ id: string; data: PlayerDoc }> = [];
       snapshot.forEach((docSnap) => {
-        if (docSnap.id === "p1") p1 = docSnap.data() as PlayerDoc;
-        if (docSnap.id === "p2") p2 = docSnap.data() as PlayerDoc;
+        docs.push({ id: docSnap.id, data: docSnap.data() as PlayerDoc });
       });
-      onData({ p1, p2 });
+      onData(buildPlayersStateFromDocs(docs));
     },
     (error) => {
       if (onError) onError(error);
@@ -456,7 +697,7 @@ export async function sendPlayerHeartbeat(
 
 export async function resyncRoomSnapshot(roomCode: string): Promise<{
   room: RoomDoc | null;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  players: RoomPlayersState;
 }> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
@@ -476,16 +717,14 @@ export async function resyncRoomSnapshot(roomCode: string): Promise<{
     ]);
   }
 
-  let p1: PlayerDoc | null = null;
-  let p2: PlayerDoc | null = null;
+  const docs: Array<{ id: string; data: PlayerDoc }> = [];
   playersSnap.forEach((docSnap) => {
-    if (docSnap.id === "p1") p1 = docSnap.data() as PlayerDoc;
-    if (docSnap.id === "p2") p2 = docSnap.data() as PlayerDoc;
+    docs.push({ id: docSnap.id, data: docSnap.data() as PlayerDoc });
   });
 
   return {
     room: roomSnap.exists() ? (roomSnap.data() as RoomDoc) : null,
-    players: { p1, p2 },
+    players: buildPlayersStateFromDocs(docs),
   };
 }
 
@@ -546,6 +785,18 @@ export async function updateRoomSection(
     const spicyMode =
       isSpicyAllowedForSection(nextSection) && Boolean(room.spicyMode);
 
+    // If switching to couples while inside categories, return cleanly to menu
+    if (nextSection === "couples" && room.mode === "categories") {
+      tx.update(roomRef, {
+        section: nextSection,
+        spicyMode,
+        mode: "menu",
+        gameState: {},
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
     if (
       room.mode === "who_is_more" ||
       room.mode === "would_you_rather" ||
@@ -596,7 +847,6 @@ export async function toggleRoomSpicyMode(
     const room = snap.data() as RoomDoc;
     const section = resolveRoomSection(room);
 
-    // Kids section strictly disallows spicy mode
     if (!isSpicyAllowedForSection(section)) {
       tx.update(roomRef, {
         spicyMode: false,
@@ -610,7 +860,7 @@ export async function toggleRoomSpicyMode(
       const state = room.gameState as WhoIsMoreState;
       const curItem = findQuestionById(pool, state?.currentQuestionId);
       const nobodyAnswered =
-        state?.answers?.p1 === null && state?.answers?.p2 === null;
+        Object.values(state?.answers ?? {}).every((v) => !v);
 
       if ((!enabled && curItem.spicy) || (enabled && nobodyAnswered && !curItem.spicy)) {
         const draw = drawRandomQuestionId(
@@ -625,7 +875,7 @@ export async function toggleRoomSpicyMode(
             currentQuestionId: draw.questionId,
             usedQuestionIds: draw.usedQuestionIds,
             cycleNotice: draw.recycled ? CYCLE_RECYCLE_MESSAGE : null,
-            answers: { p1: null, p2: null },
+            answers: {},
             revealed: false,
             matched: null,
           } satisfies WhoIsMoreState,
@@ -640,7 +890,7 @@ export async function toggleRoomSpicyMode(
       const state = room.gameState as WouldYouRatherState;
       const curItem = findDilemmaById(pool, state?.currentQuestionId);
       const nobodyAnswered =
-        state?.answers?.p1 === null && state?.answers?.p2 === null;
+        Object.values(state?.answers ?? {}).every((v) => !v);
 
       if ((!enabled && curItem.spicy) || (enabled && nobodyAnswered && !curItem.spicy)) {
         const draw = drawRandomQuestionId(
@@ -655,7 +905,7 @@ export async function toggleRoomSpicyMode(
             currentQuestionId: draw.questionId,
             usedQuestionIds: draw.usedQuestionIds,
             cycleNotice: draw.recycled ? CYCLE_RECYCLE_MESSAGE : null,
-            answers: { p1: null, p2: null },
+            answers: {},
             revealed: false,
             matched: null,
           } satisfies WouldYouRatherState,
@@ -670,7 +920,7 @@ export async function toggleRoomSpicyMode(
       const state = room.gameState as MindMeldState;
       const curItem = findQuestionById(pool, state?.currentQuestionId);
       const nobodyAnswered =
-        state?.answers?.p1 === null && state?.answers?.p2 === null;
+        Object.values(state?.answers ?? {}).every((v) => !v);
 
       if ((!enabled && curItem.spicy) || (enabled && nobodyAnswered && !curItem.spicy)) {
         const draw = drawRandomQuestionId(
@@ -685,7 +935,7 @@ export async function toggleRoomSpicyMode(
             currentQuestionId: draw.questionId,
             usedQuestionIds: draw.usedQuestionIds,
             cycleNotice: draw.recycled ? CYCLE_RECYCLE_MESSAGE : null,
-            answers: { p1: null, p2: null },
+            answers: {},
             revealed: false,
             pointAwarded: false,
           } satisfies MindMeldState,
@@ -801,6 +1051,11 @@ export async function resetCurrentRound(
   const nextTimer = refreshTimerIfActive(currentRoom.roundTimer);
   const section = resolveRoomSection(currentRoom);
 
+  if (currentRoom.mode === "categories") {
+    await startNextCategoriesRound(roomCode);
+    return;
+  }
+
   if (currentRoom.mode === "xo") {
     const xoState = currentRoom.gameState as XoGameState;
     const { gameState, currentTurn } = buildInitialGameState(
@@ -833,10 +1088,6 @@ export async function resetCurrentRound(
   });
 }
 
-/**
- * Host-only instant question/card skip with pure random draw, usedQuestionIds tracking,
- * and automatic seamless recycling when the bank completes a full cycle.
- */
 export async function skipCurrentQuestionAsHost(
   roomCode: string
 ): Promise<void> {
@@ -850,6 +1101,29 @@ export async function skipCurrentQuestionAsHost(
     const section = resolveRoomSection(room);
     const spicyMode =
       isSpicyAllowedForSection(section) && Boolean(room.spicyMode);
+
+    if (room.mode === "categories") {
+      const state = room.gameState as CategoriesGameState;
+      const picked = pickRandomArabicLetter(
+        state?.usedLetters ?? [],
+        state?.letter
+      );
+      tx.update(roomRef, {
+        gameState: {
+          letter: picked.letter,
+          usedLetters: picked.usedLetters,
+          roundNumber: state?.roundNumber ?? 1,
+          status: "playing",
+          startedAt: Date.now(),
+          durationSec: state?.durationSec ?? 60,
+          submissions: {},
+          pointsCommitted: false,
+          cycleNotice: picked.recycled ? LETTERS_RECYCLE_MESSAGE : null,
+        } satisfies CategoriesGameState,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
 
     if (room.mode === "who_is_more") {
       const pool = getWhoIsMorePool(section);
@@ -865,7 +1139,7 @@ export async function skipCurrentQuestionAsHost(
           currentQuestionId: draw.questionId,
           usedQuestionIds: draw.usedQuestionIds,
           cycleNotice: draw.recycled ? CYCLE_RECYCLE_MESSAGE : null,
-          answers: { p1: null, p2: null },
+          answers: {},
           revealed: false,
           matched: null,
         } satisfies WhoIsMoreState,
@@ -888,7 +1162,7 @@ export async function skipCurrentQuestionAsHost(
           currentQuestionId: draw.questionId,
           usedQuestionIds: draw.usedQuestionIds,
           cycleNotice: draw.recycled ? CYCLE_RECYCLE_MESSAGE : null,
-          answers: { p1: null, p2: null },
+          answers: {},
           revealed: false,
           matched: null,
         } satisfies WouldYouRatherState,
@@ -911,7 +1185,7 @@ export async function skipCurrentQuestionAsHost(
           currentQuestionId: draw.questionId,
           usedQuestionIds: draw.usedQuestionIds,
           cycleNotice: draw.recycled ? CYCLE_RECYCLE_MESSAGE : null,
-          answers: { p1: null, p2: null },
+          answers: {},
           revealed: false,
           pointAwarded: false,
         } satisfies MindMeldState,
@@ -951,7 +1225,261 @@ export async function skipCurrentQuestionAsHost(
 }
 
 /* =========================================================
-   Game 1: XO (Tic-Tac-Toe Realtime)
+   NEW Group Game: Categories («إنسان - حيوان - جماد - نبات - بلاد»)
+   ========================================================= */
+
+export async function submitCategoriesAnswers(
+  roomCode: string,
+  playerId: PlayerKey,
+  playerName: string,
+  answers: Record<CategoryFieldKey, string>,
+  expectedPlayerCount: number
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    if (state.status !== "playing") return;
+
+    const cleanAnswers: Record<CategoryFieldKey, string> = {
+      human: (answers.human ?? "").trim().slice(0, 32),
+      animal: (answers.animal ?? "").trim().slice(0, 32),
+      object: (answers.object ?? "").trim().slice(0, 32),
+      plant: (answers.plant ?? "").trim().slice(0, 32),
+      country: (answers.country ?? "").trim().slice(0, 32),
+    };
+
+    const nextSubmissions: Record<string, CategorySubmission> = {
+      ...(state.submissions ?? {}),
+      [playerId]: {
+        playerId,
+        playerName,
+        answers: cleanAnswers,
+        submittedAt: Date.now(),
+      },
+    };
+
+    const targetCount = Math.max(2, expectedPlayerCount);
+    const allSubmitted = Object.keys(nextSubmissions).length >= targetCount;
+
+    if (allSubmitted) {
+      const scoredFields = computeCategoriesAutoScores(
+        state.letter,
+        nextSubmissions
+      );
+      tx.update(roomRef, {
+        gameState: {
+          ...state,
+          status: "reviewing",
+          submissions: nextSubmissions,
+          scoredFields,
+          pointsCommitted: false,
+        } satisfies CategoriesGameState,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      tx.update(roomRef, {
+        gameState: {
+          ...state,
+          submissions: nextSubmissions,
+        } satisfies CategoriesGameState,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+}
+
+export async function finishCategoriesRoundForReview(
+  roomCode: string
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    if (state.status !== "playing") return;
+
+    const scoredFields = computeCategoriesAutoScores(
+      state.letter,
+      state.submissions ?? {}
+    );
+
+    tx.update(roomRef, {
+      gameState: {
+        ...state,
+        status: "reviewing",
+        scoredFields,
+        pointsCommitted: false,
+      } satisfies CategoriesGameState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function setCategoriesFieldScore(
+  roomCode: string,
+  targetPlayerId: string,
+  field: CategoryFieldKey,
+  points: 0 | 5 | 10
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    if (state.status !== "reviewing" || state.pointsCommitted) return;
+
+    const baseScored =
+      state.scoredFields ??
+      computeCategoriesAutoScores(state.letter, state.submissions ?? {});
+
+    const nextScored: Record<string, Record<CategoryFieldKey, number>> = {
+      ...baseScored,
+      [targetPlayerId]: {
+        human: baseScored[targetPlayerId]?.human ?? 0,
+        animal: baseScored[targetPlayerId]?.animal ?? 0,
+        object: baseScored[targetPlayerId]?.object ?? 0,
+        plant: baseScored[targetPlayerId]?.plant ?? 0,
+        country: baseScored[targetPlayerId]?.country ?? 0,
+        [field]: points,
+      },
+    };
+
+    tx.update(roomRef, {
+      gameState: {
+        ...state,
+        scoredFields: nextScored,
+      } satisfies CategoriesGameState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function commitCategoriesScores(roomCode: string): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    if (state.pointsCommitted) return;
+
+    const scoredFields =
+      state.scoredFields ??
+      computeCategoriesAutoScores(state.letter, state.submissions ?? {});
+
+    let nextScores = { ...room.scores };
+    for (const [pid, fieldScores] of Object.entries(scoredFields)) {
+      const total = CATEGORY_FIELDS.reduce(
+        (sum, f) => sum + (fieldScores[f] ?? 0),
+        0
+      );
+      if (total > 0) {
+        nextScores = addPlayerScore(nextScores, pid, total);
+      }
+    }
+
+    const stats = getSafeSessionStats(room.sessionStats);
+
+    tx.update(roomRef, {
+      scores: nextScores,
+      sessionStats: {
+        ...stats,
+        totalRounds: stats.totalRounds + 1,
+      } satisfies SessionStats,
+      gameState: {
+        ...state,
+        status: "finished",
+        scoredFields,
+        pointsCommitted: true,
+      } satisfies CategoriesGameState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function setCategoriesTimerDuration(
+  roomCode: string,
+  durationSec: CategoriesTimerDuration
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+    const state = room.gameState as CategoriesGameState;
+
+    tx.update(roomRef, {
+      gameState: {
+        ...state,
+        durationSec,
+        startedAt: Date.now(),
+      } satisfies CategoriesGameState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function startNextCategoriesRound(
+  roomCode: string
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "categories") return;
+
+    const state = room.gameState as CategoriesGameState;
+    const picked = pickRandomArabicLetter(
+      state?.usedLetters ?? [],
+      state?.letter
+    );
+
+    tx.update(roomRef, {
+      gameState: {
+        letter: picked.letter,
+        usedLetters: picked.usedLetters,
+        roundNumber: (state?.roundNumber ?? 0) + 1,
+        status: "playing",
+        startedAt: Date.now(),
+        durationSec: state?.durationSec ?? 60,
+        submissions: {},
+        pointsCommitted: false,
+        cycleNotice: picked.recycled ? LETTERS_RECYCLE_MESSAGE : null,
+      } satisfies CategoriesGameState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+/* =========================================================
+   Game 1: XO (Tic-Tac-Toe Realtime — 2-Player)
    ========================================================= */
 
 const XO_WIN_LINES: number[][] = [
@@ -965,8 +1493,8 @@ const XO_WIN_LINES: number[][] = [
   [2, 4, 6],
 ];
 
-function evaluateXoWinner(board: Array<PlayerKey | null>): {
-  winner: PlayerKey | "draw" | null;
+function evaluateXoWinner(board: Array<"p1" | "p2" | null>): {
+  winner: "p1" | "p2" | "draw" | null;
   winningLine: number[] | null;
 } {
   for (const line of XO_WIN_LINES) {
@@ -986,6 +1514,7 @@ export async function playXoMove(
   playerKey: PlayerKey,
   cellIndex: number
 ): Promise<void> {
+  if (playerKey !== "p1" && playerKey !== "p2") return;
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
 
@@ -1007,9 +1536,9 @@ export async function playXoMove(
     nextBoard[cellIndex] = playerKey;
 
     const { winner, winningLine } = evaluateXoWinner(nextBoard);
-    const nextScores = { ...room.scores };
+    let nextScores = { ...room.scores };
     if (winner === "p1" || winner === "p2") {
-      nextScores[winner] = (nextScores[winner] ?? 0) + 1;
+      nextScores = addPlayerScore(nextScores, winner, 1);
     }
 
     const stats = getSafeSessionStats(room.sessionStats);
@@ -1020,7 +1549,7 @@ export async function playXoMove(
     tx.update(roomRef, {
       scores: nextScores,
       sessionStats: nextStats,
-      currentTurn: winner ? room.currentTurn : getOtherPlayer(playerKey),
+      currentTurn: winner ? room.currentTurn : getOtherTwoPlayer(playerKey),
       gameState: {
         ...state,
         board: nextBoard,
@@ -1033,14 +1562,17 @@ export async function playXoMove(
 }
 
 /* =========================================================
-   Game 2: Who Is More Likely («مين أكثر؟»)
+   Game 2: Who Is More Likely («مين أكثر؟» — 2 or N Players)
    ========================================================= */
 
 export async function submitWhoIsMoreAnswer(
   roomCode: string,
   playerKey: PlayerKey,
   pickedPlayer: PlayerKey,
-  playerNames?: { hostName: string; guestName: string }
+  options?: {
+    expectedPlayers?: number;
+    playerNamesById?: Record<string, string>;
+  }
 ): Promise<void> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
@@ -1054,30 +1586,39 @@ export async function submitWhoIsMoreAnswer(
     if (room.mode !== "who_is_more") return;
 
     const state = room.gameState as WhoIsMoreState;
-    if (state.revealed || state.answers[playerKey] !== null) return;
+    if (state.revealed || state.answers?.[playerKey]) return;
 
-    const nextAnswers = {
-      ...state.answers,
+    const nextAnswers: Record<string, string | null> = {
+      ...(state.answers ?? {}),
       [playerKey]: pickedPlayer,
     };
 
-    const bothAnswered = nextAnswers.p1 !== null && nextAnswers.p2 !== null;
-    const matched = bothAnswered ? nextAnswers.p1 === nextAnswers.p2 : null;
+    const answeredValues = Object.values(nextAnswers).filter(
+      (v): v is string => Boolean(v)
+    );
+    const expectedCount = Math.max(2, options?.expectedPlayers ?? 2);
+    const allAnswered = answeredValues.length >= expectedCount;
+    const allMatched =
+      allAnswered &&
+      answeredValues.length >= 2 &&
+      answeredValues.every((v) => v === answeredValues[0]);
+
     const nextScores = { ...room.scores };
-    if (bothAnswered && matched) {
+    if (allAnswered && allMatched) {
       nextScores.matchCount = (nextScores.matchCount ?? 0) + 1;
     }
 
     let nextStats = getSafeSessionStats(room.sessionStats);
-    if (bothAnswered) {
+    if (allAnswered) {
       const pool = getWhoIsMorePool(resolveRoomSection(room));
       const legacyIdx =
         state.order && typeof state.step === "number"
           ? state.order[state.step % state.order.length]
           : null;
       const qItem = findQuestionById(pool, state.currentQuestionId, legacyIdx);
-      const hName = playerNames?.hostName || room.hostName || "المضيف";
-      const gName = playerNames?.guestName || "الضيف";
+      const nameOf = (id: string | null | undefined) =>
+        (id && options?.playerNamesById?.[id]) ||
+        (id === "p1" ? room.hostName || "المضيف" : "الضيف");
 
       nextStats = {
         totalRounds: nextStats.totalRounds + 1,
@@ -1085,9 +1626,9 @@ export async function submitWhoIsMoreAnswer(
         highlights: appendHighlight(nextStats.highlights, {
           game: "who_is_more",
           question: qItem.text,
-          p1Answer: nextAnswers.p1 === "p1" ? hName : gName,
-          p2Answer: nextAnswers.p2 === "p1" ? hName : gName,
-          matched: Boolean(matched),
+          p1Answer: nameOf(nextAnswers.p1),
+          p2Answer: nameOf(nextAnswers.p2 ?? answeredValues[1]),
+          matched: Boolean(allMatched),
           createdAt: Date.now(),
         }),
       };
@@ -1099,8 +1640,8 @@ export async function submitWhoIsMoreAnswer(
       gameState: {
         ...state,
         answers: nextAnswers,
-        revealed: bothAnswered,
-        matched,
+        revealed: allAnswered,
+        matched: allAnswered ? allMatched : null,
       } satisfies WhoIsMoreState,
       updatedAt: serverTimestamp(),
     });
@@ -1112,18 +1653,55 @@ export async function submitWhoIsMoreAnswer(
   });
 }
 
+export async function revealWhoIsMoreNow(roomCode: string): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "who_is_more") return;
+    const state = room.gameState as WhoIsMoreState;
+    if (state.revealed) return;
+
+    const answeredValues = Object.values(state.answers ?? {}).filter(
+      (v): v is string => Boolean(v)
+    );
+    const matched =
+      answeredValues.length >= 2 &&
+      answeredValues.every((v) => v === answeredValues[0]);
+
+    const nextScores = { ...room.scores };
+    if (matched) {
+      nextScores.matchCount = (nextScores.matchCount ?? 0) + 1;
+    }
+
+    tx.update(roomRef, {
+      scores: nextScores,
+      gameState: {
+        ...state,
+        revealed: true,
+        matched,
+      } satisfies WhoIsMoreState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
 export async function nextWhoIsMoreQuestion(roomCode: string): Promise<void> {
   await skipCurrentQuestionAsHost(roomCode);
 }
 
 /* =========================================================
-   Game 3: Would You Rather («وش تختار؟»)
+   Game 3: Would You Rather («وش تختار؟» — 2 or N Players)
    ========================================================= */
 
 export async function submitWouldYouRatherAnswer(
   roomCode: string,
   playerKey: PlayerKey,
-  choice: "A" | "B"
+  choice: "A" | "B",
+  expectedPlayers = 2
 ): Promise<void> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
@@ -1137,22 +1715,30 @@ export async function submitWouldYouRatherAnswer(
     if (room.mode !== "would_you_rather") return;
 
     const state = room.gameState as WouldYouRatherState;
-    if (state.revealed || state.answers[playerKey] !== null) return;
+    if (state.revealed || state.answers?.[playerKey]) return;
 
-    const nextAnswers = {
-      ...state.answers,
+    const nextAnswers: Record<string, "A" | "B" | null> = {
+      ...(state.answers ?? {}),
       [playerKey]: choice,
     };
 
-    const bothAnswered = nextAnswers.p1 !== null && nextAnswers.p2 !== null;
-    const matched = bothAnswered ? nextAnswers.p1 === nextAnswers.p2 : null;
+    const answeredValues = Object.values(nextAnswers).filter(
+      (v): v is "A" | "B" => v === "A" || v === "B"
+    );
+    const targetCount = Math.max(2, expectedPlayers);
+    const allAnswered = answeredValues.length >= targetCount;
+    const matched =
+      allAnswered &&
+      answeredValues.length >= 2 &&
+      answeredValues.every((v) => v === answeredValues[0]);
+
     const nextScores = { ...room.scores };
-    if (bothAnswered && matched) {
+    if (allAnswered && matched) {
       nextScores.matchCount = (nextScores.matchCount ?? 0) + 1;
     }
 
     let nextStats = getSafeSessionStats(room.sessionStats);
-    if (bothAnswered) {
+    if (allAnswered) {
       const pool = getWouldYouRatherPool(resolveRoomSection(room));
       const legacyIdx =
         state.order && typeof state.step === "number"
@@ -1167,7 +1753,10 @@ export async function submitWouldYouRatherAnswer(
           game: "would_you_rather",
           question: `${item.optionA} / ${item.optionB}`,
           p1Answer: nextAnswers.p1 === "A" ? item.optionA : item.optionB,
-          p2Answer: nextAnswers.p2 === "A" ? item.optionA : item.optionB,
+          p2Answer:
+            (nextAnswers.p2 ?? answeredValues[1]) === "A"
+              ? item.optionA
+              : item.optionB,
           matched: Boolean(matched),
           createdAt: Date.now(),
         }),
@@ -1180,8 +1769,8 @@ export async function submitWouldYouRatherAnswer(
       gameState: {
         ...state,
         answers: nextAnswers,
-        revealed: bothAnswered,
-        matched,
+        revealed: allAnswered,
+        matched: allAnswered ? matched : null,
       } satisfies WouldYouRatherState,
       updatedAt: serverTimestamp(),
     });
@@ -1193,6 +1782,44 @@ export async function submitWouldYouRatherAnswer(
   });
 }
 
+export async function revealWouldYouRatherNow(
+  roomCode: string
+): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "would_you_rather") return;
+    const state = room.gameState as WouldYouRatherState;
+    if (state.revealed) return;
+
+    const answeredValues = Object.values(state.answers ?? {}).filter(
+      (v): v is "A" | "B" => v === "A" || v === "B"
+    );
+    const matched =
+      answeredValues.length >= 2 &&
+      answeredValues.every((v) => v === answeredValues[0]);
+
+    const nextScores = { ...room.scores };
+    if (matched) {
+      nextScores.matchCount = (nextScores.matchCount ?? 0) + 1;
+    }
+
+    tx.update(roomRef, {
+      scores: nextScores,
+      gameState: {
+        ...state,
+        revealed: true,
+        matched,
+      } satisfies WouldYouRatherState,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
 export async function nextWouldYouRatherQuestion(
   roomCode: string
 ): Promise<void> {
@@ -1200,7 +1827,7 @@ export async function nextWouldYouRatherQuestion(
 }
 
 /* =========================================================
-   Game 4: Truth or Dare («صراحة أو تحدٍ خفيف»)
+   Game 4: Truth or Dare («صراحة أو تحدٍ» — 2 or N Players)
    ========================================================= */
 
 export async function drawTruthOrDareCard(
@@ -1261,7 +1888,7 @@ export async function skipTruthOrDareCard(
     if (room.mode !== "truth_dare" || room.currentTurn !== playerKey) return;
 
     const state = room.gameState as TruthDareState;
-    const remaining = state.skipsRemaining?.[playerKey] ?? 0;
+    const remaining = state.skipsRemaining?.[playerKey] ?? 2;
     if (!state.cardType || remaining <= 0) return;
 
     const section = resolveRoomSection(room);
@@ -1285,7 +1912,7 @@ export async function skipTruthOrDareCard(
         usedQuestionIds: draw.usedQuestionIds,
         cycleNotice: draw.recycled ? CYCLE_RECYCLE_MESSAGE : null,
         skipsRemaining: {
-          ...state.skipsRemaining,
+          ...(state.skipsRemaining ?? {}),
           [playerKey]: remaining - 1,
         },
         lastAction: "تم تبديل البطاقة باستخدام تخطي",
@@ -1297,7 +1924,8 @@ export async function skipTruthOrDareCard(
 
 export async function completeTruthOrDareCard(
   roomCode: string,
-  playerKey: PlayerKey
+  playerKey: PlayerKey,
+  orderedPlayerIds: string[] = ["p1", "p2"]
 ): Promise<void> {
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
@@ -1311,11 +1939,12 @@ export async function completeTruthOrDareCard(
     const state = room.gameState as TruthDareState;
     if (!state.cardType) return;
 
-    const nextScores = {
-      ...room.scores,
-      [playerKey]: (room.scores[playerKey] ?? 0) + 1,
-    };
+    const nextScores = addPlayerScore(room.scores, playerKey, 1);
     const stats = getSafeSessionStats(room.sessionStats);
+
+    const roster = orderedPlayerIds.length > 0 ? orderedPlayerIds : ["p1", "p2"];
+    const curIdx = roster.indexOf(playerKey);
+    const nextTurn = roster[(curIdx + 1) % roster.length] ?? "p1";
 
     tx.update(roomRef, {
       scores: nextScores,
@@ -1323,7 +1952,7 @@ export async function completeTruthOrDareCard(
         ...stats,
         totalRounds: stats.totalRounds + 1,
       } satisfies SessionStats,
-      currentTurn: getOtherPlayer(playerKey),
+      currentTurn: nextTurn,
       roundTimer: {
         durationSec: room.roundTimer?.durationSec ?? 0,
         startedAtMs: null,
@@ -1342,7 +1971,7 @@ export async function completeTruthOrDareCard(
 }
 
 /* =========================================================
-   Game 5: Memory Match («ذاكرة سريعة» 4x4)
+   Game 5: Memory Match («ذاكرة سريعة» 4x4 — 2-Player)
    ========================================================= */
 
 export async function flipMemoryCard(
@@ -1350,6 +1979,8 @@ export async function flipMemoryCard(
   playerKey: PlayerKey,
   cardIndex: number
 ): Promise<{ isMismatch: boolean }> {
+  if (playerKey !== "p1" && playerKey !== "p2") return { isMismatch: false };
+  const actor: "p1" | "p2" = playerKey;
   const db = getDbOrThrow();
   const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
   let isMismatch = false;
@@ -1385,19 +2016,16 @@ export async function flipMemoryCard(
     const secondCard = state.cards[secondIdx];
 
     if (firstCard.symbolId === secondCard.symbolId) {
-      const nextCards = state.cards.map((c, idx) =>
+      const nextCards: MemoryCardItem[] = state.cards.map((c, idx) =>
         idx === firstIdx || idx === secondIdx
-          ? { ...c, matchedBy: playerKey }
+          ? { ...c, matchedBy: actor }
           : c
       );
       const nextPairScores = {
         ...state.pairScores,
-        [playerKey]: (state.pairScores[playerKey] ?? 0) + 1,
+        [actor]: (state.pairScores[actor] ?? 0) + 1,
       };
-      const nextScores = {
-        ...room.scores,
-        [playerKey]: (room.scores[playerKey] ?? 0) + 1,
-      };
+      const nextScores = addPlayerScore(room.scores, actor, 1);
       const finished = nextCards.every((c) => c.matchedBy !== null);
       const stats = getSafeSessionStats(room.sessionStats);
 
@@ -1453,7 +2081,7 @@ export async function resolveMemoryMismatch(roomCode: string): Promise<void> {
     if (!state.locked) return;
 
     tx.update(roomRef, {
-      currentTurn: getOtherPlayer(room.currentTurn),
+      currentTurn: getOtherTwoPlayer(room.currentTurn),
       roundTimer: refreshTimerIfActive(room.roundTimer),
       gameState: {
         ...state,
@@ -1466,13 +2094,14 @@ export async function resolveMemoryMismatch(roomCode: string): Promise<void> {
 }
 
 /* =========================================================
-   Game 6: Mind Meld («تخمين الإجابة»)
+   Game 6: Mind Meld («تخمين الإجابة» — 2 or N Players)
    ========================================================= */
 
 export async function submitMindMeldAnswer(
   roomCode: string,
   playerKey: PlayerKey,
-  rawAnswer: string
+  rawAnswer: string,
+  expectedPlayers = 2
 ): Promise<void> {
   const answer = rawAnswer.trim();
   if (!answer) return;
@@ -1488,22 +2117,28 @@ export async function submitMindMeldAnswer(
     if (room.mode !== "mind_meld") return;
 
     const state = room.gameState as MindMeldState;
-    if (state.revealed || state.answers[playerKey] !== null) return;
+    if (state.revealed || state.answers?.[playerKey]) return;
 
-    const nextAnswers = {
-      ...state.answers,
+    const nextAnswers: Record<string, string | null> = {
+      ...(state.answers ?? {}),
       [playerKey]: answer,
     };
-    const bothAnswered = nextAnswers.p1 !== null && nextAnswers.p2 !== null;
+    const submittedCount = Object.values(nextAnswers).filter(
+      (v) => typeof v === "string" && v.trim().length > 0
+    ).length;
+    const allAnswered = submittedCount >= Math.max(2, expectedPlayers);
 
     let nextStats = getSafeSessionStats(room.sessionStats);
-    if (bothAnswered) {
+    if (allAnswered) {
       const pool = getMindMeldPool(resolveRoomSection(room));
       const legacyIdx =
         state.order && typeof state.step === "number"
           ? state.order[state.step % state.order.length]
           : null;
       const qItem = findQuestionById(pool, state.currentQuestionId, legacyIdx);
+      const nonEmpty = Object.values(nextAnswers).filter(
+        (v): v is string => typeof v === "string" && v.length > 0
+      );
 
       nextStats = {
         totalRounds: nextStats.totalRounds + 1,
@@ -1511,8 +2146,8 @@ export async function submitMindMeldAnswer(
         highlights: appendHighlight(nextStats.highlights, {
           game: "mind_meld",
           question: qItem.text,
-          p1Answer: nextAnswers.p1 ?? "",
-          p2Answer: nextAnswers.p2 ?? "",
+          p1Answer: nextAnswers.p1 ?? nonEmpty[0] ?? "",
+          p2Answer: nextAnswers.p2 ?? nonEmpty[1] ?? "",
           matched: false,
           createdAt: Date.now(),
         }),
@@ -1524,7 +2159,7 @@ export async function submitMindMeldAnswer(
       gameState: {
         ...state,
         answers: nextAnswers,
-        revealed: bothAnswered,
+        revealed: allAnswered,
       } satisfies MindMeldState,
       updatedAt: serverTimestamp(),
     });
@@ -1532,6 +2167,28 @@ export async function submitMindMeldAnswer(
     tx.update(playerRef, {
       lastAnswer: answer,
       lastSeen: serverTimestamp(),
+    });
+  });
+}
+
+export async function revealMindMeldNow(roomCode: string): Promise<void> {
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+    if (room.mode !== "mind_meld") return;
+    const state = room.gameState as MindMeldState;
+    if (state.revealed) return;
+
+    tx.update(roomRef, {
+      gameState: {
+        ...state,
+        revealed: true,
+      } satisfies MindMeldState,
+      updatedAt: serverTimestamp(),
     });
   });
 }
@@ -1598,7 +2255,8 @@ export async function sendRoomMessage(
   await setDoc(newMsgRef, {
     id: newMsgRef.id,
     senderRole,
-    senderName: senderName.trim() || (senderRole === "host" ? "المضيف" : "الضيف"),
+    senderName:
+      senderName.trim() || (senderRole === "host" ? "المضيف" : "الضيف"),
     text: cleanText,
     createdAt: serverTimestamp(),
   });

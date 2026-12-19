@@ -22,11 +22,12 @@ import {
   drawTruthOrDareCard,
   skipTruthOrDareCard,
 } from "@/lib/gameService";
-import type { PlayerKey, RoomDoc, TruthDareState } from "@/lib/types";
+import type { PlayerDoc, PlayerKey, RoomDoc, TruthDareState } from "@/lib/types";
 
 interface TruthDareGameProps {
   roomCode: string;
   room: RoomDoc;
+  playersList: PlayerDoc[];
   myKey: PlayerKey;
   hostName: string;
   guestName: string;
@@ -35,6 +36,7 @@ interface TruthDareGameProps {
 export function TruthDareGame({
   roomCode,
   room,
+  playersList,
   myKey,
   hostName,
   guestName,
@@ -46,8 +48,15 @@ export function TruthDareGame({
   const state = room.gameState as TruthDareState;
   const isHost = myKey === "p1";
   const isMyTurn = room.currentTurn === myKey;
-  const activePlayerName = room.currentTurn === "p1" ? hostName : guestName;
-  const mySkips = state?.skipsRemaining?.[myKey] ?? 0;
+  const orderedIds =
+    playersList.length >= 2
+      ? playersList.map((p, idx) => p.id ?? `p${idx + 1}`)
+      : ["p1", "p2"];
+  const activePlayerDoc = playersList.find((p) => p.id === room.currentTurn);
+  const activePlayerName =
+    activePlayerDoc?.name ||
+    (room.currentTurn === "p1" ? hostName : guestName);
+  const mySkips = state?.skipsRemaining?.[myKey] ?? 2;
   const p1Skips = state?.skipsRemaining?.p1 ?? 2;
   const p2Skips = state?.skipsRemaining?.p2 ?? 2;
 
@@ -99,7 +108,7 @@ export function TruthDareGame({
     if (!isMyTurn || !hasCard || busy) return;
     setBusy(true);
     try {
-      await completeTruthOrDareCard(roomCode, myKey);
+      await completeTruthOrDareCard(roomCode, myKey, orderedIds);
     } finally {
       setBusy(false);
     }
@@ -144,18 +153,29 @@ export function TruthDareGame({
         </div>
 
         <div className="flex items-center gap-1.5 text-[11px] font-bold">
-          <span className="rounded-lg border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] px-2 py-1 text-[var(--th-p1-banner-text)]">
-            تخطي {hostName}:{" "}
-            <strong className="cyber-num text-[var(--th-accent-text)]">
-              {p1Skips}/2
-            </strong>
-          </span>
-          <span className="rounded-lg border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-2 py-1 text-[var(--th-p2-banner-text)]">
-            تخطي {guestName}:{" "}
-            <strong className="cyber-num text-[var(--th-accent-text)]">
-              {p2Skips}/2
-            </strong>
-          </span>
+          {playersList.length > 2 ? (
+            <span className="rounded-lg border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] px-2.5 py-1 text-[var(--th-p1-banner-text)]">
+              رصيد تخطيك:{" "}
+              <strong className="cyber-num text-[var(--th-accent-text)]">
+                {mySkips}/2
+              </strong>
+            </span>
+          ) : (
+            <>
+              <span className="rounded-lg border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] px-2 py-1 text-[var(--th-p1-banner-text)]">
+                تخطي {hostName}:{" "}
+                <strong className="cyber-num text-[var(--th-accent-text)]">
+                  {p1Skips}/2
+                </strong>
+              </span>
+              <span className="rounded-lg border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-2 py-1 text-[var(--th-p2-banner-text)]">
+                تخطي {guestName}:{" "}
+                <strong className="cyber-num text-[var(--th-accent-text)]">
+                  {p2Skips}/2
+                </strong>
+              </span>
+            </>
+          )}
         </div>
       </div>
 

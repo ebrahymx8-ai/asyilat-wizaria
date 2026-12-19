@@ -19,7 +19,8 @@ import {
   resolveRoomSection,
   type SectionId,
 } from "@/lib/sections";
-import type { RoomDoc, SharedHighlight } from "@/lib/types";
+import { getPlayerScore } from "@/lib/gameService";
+import type { PlayerDoc, RoomDoc, SharedHighlight } from "@/lib/types";
 
 interface SessionSummaryModalProps {
   open: boolean;
@@ -28,6 +29,7 @@ interface SessionSummaryModalProps {
   room: RoomDoc;
   hostName: string;
   guestName: string;
+  playersList?: PlayerDoc[];
 }
 
 const GAME_LABELS: Record<SharedHighlight["game"], string> = {
@@ -129,16 +131,32 @@ export function SessionSummaryModal({
   room,
   hostName,
   guestName,
+  playersList = [],
 }: SessionSummaryModalProps) {
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   const activeSection: SectionId = resolveRoomSection(room);
   const sectionMeta = getSectionMeta(activeSection);
+  const isGroupMode = activeSection !== "couples" && playersList.length > 2;
 
-  const p1Score = room.scores?.p1 ?? 0;
-  const p2Score = room.scores?.p2 ?? 0;
+  const p1Score = getPlayerScore(room.scores, "p1");
+  const p2Score = getPlayerScore(room.scores, "p2");
   const matchCount = room.scores?.matchCount ?? 0;
+
+  const rankedPlayers = useMemo(() => {
+    if (!isGroupMode) return [];
+    return playersList
+      .map((p, idx) => {
+        const key = p.id ?? `p${idx + 1}`;
+        return {
+          key,
+          name: p.name || (key === "p1" ? hostName : `لاعب ${idx + 1}`),
+          score: getPlayerScore(room.scores, key),
+        };
+      })
+      .sort((a, b) => b.score - a.score);
+  }, [isGroupMode, playersList, room.scores, hostName]);
   const stats = room.sessionStats;
   const totalRounds = stats?.totalRounds ?? 0;
   const compatibilityRounds = stats?.compatibilityRounds ?? 0;
@@ -161,33 +179,60 @@ export function SessionSummaryModal({
   }, [compatibilityPercent, compatibilityRounds, matchCount]);
 
   const winnerInfo = useMemo(() => {
+    if (isGroupMode && rankedPlayers.length > 0) {
+      const top = rankedPlayers[0];
+      const second = rankedPlayers[1];
+      if (top.score === 0) {
+        return {
+          title: "جلسة جماعية بدون نقاط بعد",
+          subtitle: `${rankedPlayers.length} لاعبين في الغرفة`,
+          winnerKey: "tie" as string,
+        };
+      }
+      const tiedTop = rankedPlayers.filter((p) => p.score === top.score);
+      if (tiedTop.length > 1) {
+        return {
+          title: `تعادل في الصدارة: ${tiedTop.map((p) => p.name).join(" و ")}`,
+          subtitle: `برصيد ${top.score} نقطة لكل منهم`,
+          winnerKey: "tie" as string,
+        };
+      }
+      return {
+        title: `المتصدر: ${top.name}`,
+        subtitle: second
+          ? `تقدّم بفارق ${top.score - second.score} نقطة`
+          : `برصيد ${top.score} نقطة`,
+        winnerKey: top.key,
+      };
+    }
+
     if (p1Score === 0 && p2Score === 0) {
       return {
         title: "جلسة ودّية بدون نقاط بعد",
         subtitle: "كل جولة تضيف نقاطاً جديدة للطرفين",
-        winnerKey: "tie" as const,
+        winnerKey: "tie" as string,
       };
     }
     if (p1Score > p2Score) {
       return {
         title: `الأعلى نقاطاً: ${hostName}`,
         subtitle: `تقدّم بفارق ${p1Score - p2Score} نقطة`,
-        winnerKey: "p1" as const,
+        winnerKey: "p1" as string,
       };
     }
     if (p2Score > p1Score) {
       return {
         title: `الأعلى نقاطاً: ${guestName}`,
         subtitle: `تقدّم بفارق ${p2Score - p1Score} نقطة`,
-        winnerKey: "p2" as const,
+        winnerKey: "p2" as string,
       };
     }
     return {
       title: `تعادل مثالي بين ${hostName} و ${guestName}!`,
       subtitle: `كلاكما بنفس الرصيد (${p1Score} نقطة)`,
-      winnerKey: "tie" as const,
+      winnerKey: "tie" as string,
     };
-  }, [p1Score, p2Score, hostName, guestName]);
+  }, [isGroupMode, rankedPlayers, p1Score, p2Score, hostName, guestName]);
 
   const topHighlights = useMemo(() => {
     const all = stats?.highlights ?? [];
@@ -199,13 +244,20 @@ export function SessionSummaryModal({
   }, [stats?.highlights]);
 
   const formattedShareText = useMemo(() => {
+    const playersHeader = isGroupMode
+      ? `👥 ${rankedPlayers.map((p) => p.name).join(" • ")} (غرفة ${roomCode})`
+      : `👥 ${hostName} × ${guestName} (غرفة ${roomCode})`;
+    const scoresLine = isGroupMode
+      ? `📊 النقاط: ${rankedPlayers.map((p) => `${p.name} (${p.score})`).join(" — ")}`
+      : `📊 النقاط: ${hostName} (${p1Score}) — ${guestName} (${p2Score})`;
+
     const lines: string[] = [
       `✨ ملخص جلستنا في «أسئلة وزارية» (${sectionMeta.label} ${sectionMeta.emoji}) ✨`,
-      `👥 ${hostName} × ${guestName} (غرفة ${roomCode})`,
+      playersHeader,
       ``,
       `💖 نسبة التوافق: ${compatibilityPercent}% (${matchCount} تطابق)`,
       `🏆 ${winnerInfo.title}`,
-      `📊 النقاط: ${hostName} (${p1Score}) — ${guestName} (${p2Score})`,
+      scoresLine,
     ];
 
     if (topHighlights.length > 0) {
@@ -227,6 +279,8 @@ export function SessionSummaryModal({
 
     return lines.join("\n");
   }, [
+    isGroupMode,
+    rankedPlayers,
     sectionMeta.label,
     sectionMeta.emoji,
     hostName,
@@ -365,11 +419,13 @@ export function SessionSummaryModal({
 
       ctx.fillStyle = palette.text;
       ctx.font = '800 30px "Cairo", system-ui, sans-serif';
-      ctx.fillText(
-        `${hostName}: ${p1Score} نقطة    |    ${guestName}: ${p2Score} نقطة`,
-        540,
-        668
-      );
+      const canvasScoreText = isGroupMode
+        ? rankedPlayers
+            .slice(0, 4)
+            .map((p) => `${p.name}: ${p.score}`)
+            .join("  •  ")
+        : `${hostName}: ${p1Score} نقطة    |    ${guestName}: ${p2Score} نقطة`;
+      ctx.fillText(truncateText(canvasScoreText, 56), 540, 668);
 
       // Highlights Section
       ctx.textAlign = "right";
@@ -461,7 +517,9 @@ export function SessionSummaryModal({
             بطاقة ملخص الجلسة
           </h2>
           <p className="text-xs font-bold text-[var(--th-text-muted)]">
-            {hostName} × {guestName} • {totalRounds} جولة مكتملة
+            {isGroupMode
+              ? `${rankedPlayers.length} لاعبين • ${totalRounds} جولة مكتملة`
+              : `${hostName} × ${guestName} • ${totalRounds} جولة مكتملة`}
           </p>
         </div>
 
@@ -501,40 +559,65 @@ export function SessionSummaryModal({
             {winnerInfo.subtitle}
           </p>
 
-          <div className="grid grid-cols-3 gap-2 pt-1">
-            <div className="rounded-xl border border-[var(--th-p1-border)] bg-[var(--th-surface)] p-2">
-              <p className="truncate text-[11px] font-bold text-[var(--th-p1-text)]">
-                {winnerInfo.winnerKey === "p1" && (
-                  <Crown className="ml-1 inline h-3 w-3" />
-                )}
-                {hostName}
-              </p>
-              <p className="cyber-num text-lg font-black text-[var(--th-p1)]">
-                {p1Score}
-              </p>
+          {isGroupMode ? (
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              {rankedPlayers.map((p, idx) => (
+                <div
+                  key={p.key}
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2 ${
+                    idx === 0 && p.score > 0
+                      ? "border-[var(--th-accent-border)] bg-[var(--th-surface)]"
+                      : "border-[var(--th-border-subtle)] bg-[var(--th-surface)]"
+                  }`}
+                >
+                  <span className="truncate text-[11px] font-bold text-[var(--th-text)]">
+                    {winnerInfo.winnerKey === p.key && (
+                      <Crown className="ml-1 inline h-3 w-3 text-[var(--th-p1)]" />
+                    )}
+                    {p.name}
+                  </span>
+                  <span className="cyber-num text-sm font-black text-[var(--th-p1)]">
+                    {p.score}
+                  </span>
+                </div>
+              ))}
             </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <div className="rounded-xl border border-[var(--th-p1-border)] bg-[var(--th-surface)] p-2">
+                <p className="truncate text-[11px] font-bold text-[var(--th-p1-text)]">
+                  {winnerInfo.winnerKey === "p1" && (
+                    <Crown className="ml-1 inline h-3 w-3" />
+                  )}
+                  {hostName}
+                </p>
+                <p className="cyber-num text-lg font-black text-[var(--th-p1)]">
+                  {p1Score}
+                </p>
+              </div>
 
-            <div className="rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-surface)] p-2">
-              <p className="text-[11px] font-bold text-[var(--th-accent-text)]">
-                توافقات
-              </p>
-              <p className="cyber-num text-lg font-black text-[var(--th-accent-text)]">
-                {matchCount}
-              </p>
-            </div>
+              <div className="rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-surface)] p-2">
+                <p className="text-[11px] font-bold text-[var(--th-accent-text)]">
+                  توافقات
+                </p>
+                <p className="cyber-num text-lg font-black text-[var(--th-accent-text)]">
+                  {matchCount}
+                </p>
+              </div>
 
-            <div className="rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-surface)] p-2">
-              <p className="truncate text-[11px] font-bold text-[var(--th-p2-text)]">
-                {winnerInfo.winnerKey === "p2" && (
-                  <Crown className="ml-1 inline h-3 w-3" />
-                )}
-                {guestName}
-              </p>
-              <p className="cyber-num text-lg font-black text-[var(--th-p2)]">
-                {p2Score}
-              </p>
+              <div className="rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-surface)] p-2">
+                <p className="truncate text-[11px] font-bold text-[var(--th-p2-text)]">
+                  {winnerInfo.winnerKey === "p2" && (
+                    <Crown className="ml-1 inline h-3 w-3" />
+                  )}
+                  {guestName}
+                </p>
+                <p className="cyber-num text-lg font-black text-[var(--th-p2)]">
+                  {p2Score}
+                </p>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Shared Highlights */}

@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
+  Eye,
   EyeOff,
   HeartHandshake,
   Send,
@@ -18,13 +19,15 @@ import { SpicyBadge } from "@/components/SpicyBadge";
 import {
   awardMindMeldMatch,
   nextMindMeldQuestion,
+  revealMindMeldNow,
   submitMindMeldAnswer,
 } from "@/lib/gameService";
-import type { MindMeldState, PlayerKey, RoomDoc } from "@/lib/types";
+import type { MindMeldState, PlayerDoc, PlayerKey, RoomDoc } from "@/lib/types";
 
 interface MindMeldGameProps {
   roomCode: string;
   room: RoomDoc;
+  playersList: PlayerDoc[];
   myKey: PlayerKey;
   hostName: string;
   guestName: string;
@@ -33,6 +36,7 @@ interface MindMeldGameProps {
 export function MindMeldGame({
   roomCode,
   room,
+  playersList,
   myKey,
   hostName,
   guestName,
@@ -42,7 +46,20 @@ export function MindMeldGame({
 
   const state = room.gameState as MindMeldState;
   const isHost = myKey === "p1";
-  const otherKey: PlayerKey = myKey === "p1" ? "p2" : "p1";
+
+  const roster = useMemo(() => {
+    if (playersList.length >= 2) {
+      return playersList.map((p, idx) => ({
+        id: p.id ?? `p${idx + 1}`,
+        name: p.name,
+        role: p.role,
+      }));
+    }
+    return [
+      { id: "p1", name: hostName, role: "host" as const },
+      { id: "p2", name: guestName, role: "guest" as const },
+    ];
+  }, [playersList, hostName, guestName]);
 
   const section = resolveRoomSection(room);
   const pool = getMindMeldPool(section);
@@ -60,8 +77,11 @@ export function MindMeldGame({
     isSpicyAllowedForSection(section) && Boolean(questionItem.spicy);
   const cycleNotice = state?.cycleNotice ?? null;
 
-  const myAnswer = state?.answers?.[myKey] ?? null;
-  const partnerAnswer = state?.answers?.[otherKey] ?? null;
+  const answers = state?.answers ?? {};
+  const myAnswer = answers[myKey] ?? null;
+  const submittedCount = Object.values(answers).filter(
+    (v) => typeof v === "string" && v.trim().length > 0
+  ).length;
   const revealed = state?.revealed ?? false;
   const pointAwarded = state?.pointAwarded ?? false;
 
@@ -74,7 +94,17 @@ export function MindMeldGame({
     if (!draft.trim() || myAnswer !== null || revealed || busy) return;
     setBusy(true);
     try {
-      await submitMindMeldAnswer(roomCode, myKey, draft);
+      await submitMindMeldAnswer(roomCode, myKey, draft, roster.length);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevealEarly() {
+    if (!isHost || revealed || busy) return;
+    setBusy(true);
+    try {
+      await revealMindMeldNow(roomCode);
     } finally {
       setBusy(false);
     }
@@ -109,7 +139,7 @@ export function MindMeldGame({
             قراءة أفكار • تخمين الإجابة
           </span>
           <h2 className="text-lg font-black text-[var(--th-text)]">
-            تخاطر ثنائي
+            تخاطر جماعي
           </h2>
         </div>
         {isSpicy && <SpicyBadge compact />}
@@ -173,42 +203,57 @@ export function MindMeldGame({
             </div>
           )}
 
-          {/* Partner Live Status */}
+          {/* Live Submission Count */}
           <div className="flex items-center justify-center gap-2 rounded-xl border border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] px-3 py-2.5 text-xs font-bold text-[var(--th-text-secondary)]">
             <EyeOff className="h-4 w-4 text-[var(--th-accent-text)]" />
-            {partnerAnswer !== null ? (
-              <span>
-                {otherKey === "p1" ? hostName : guestName} أرسل إجابته سراً!
-                بانتظار إجابتك للانكشاف ⚡
-              </span>
-            ) : (
-              <span className="animate-pulse">
-                بانتظار كتابة إجابة {otherKey === "p1" ? hostName : guestName}...
-              </span>
-            )}
+            <span>
+              أرسل الإجابة {submittedCount} من {roster.length}
+            </span>
           </div>
+
+          {isHost && roster.length > 2 && submittedCount >= 2 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleRevealEarly()}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-4 py-3 text-xs font-black text-[var(--th-accent-text)] transition active:scale-95"
+            >
+              <Eye className="h-4 w-4" />
+              <span>كشف الإجابات الآن</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-4 animate-fade-in-up">
-          {/* Revealed Answers Cards */}
+          {/* Revealed Answers Cards for ALL Players */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-2xl border border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] p-4">
-              <p className="text-xs font-black text-[var(--th-p1-text)]">
-                إجابة {hostName}
-              </p>
-              <p className="mt-2 text-base font-extrabold leading-relaxed text-[var(--th-text)]">
-                {state.answers.p1}
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] p-4">
-              <p className="text-xs font-black text-[var(--th-p2-text)]">
-                إجابة {guestName}
-              </p>
-              <p className="mt-2 text-base font-extrabold leading-relaxed text-[var(--th-text)]">
-                {state.answers.p2}
-              </p>
-            </div>
+            {roster.map((player, idx) => {
+              const ans = answers[player.id];
+              const isPrimary = idx % 2 === 0;
+              return (
+                <div
+                  key={player.id}
+                  className={`rounded-2xl border p-4 ${
+                    isPrimary
+                      ? "border-[var(--th-p1-border)] bg-[var(--th-p1-soft)]"
+                      : "border-[var(--th-p2-border)] bg-[var(--th-p2-soft)]"
+                  }`}
+                >
+                  <p
+                    className={`text-xs font-black ${
+                      isPrimary
+                        ? "text-[var(--th-p1-text)]"
+                        : "text-[var(--th-p2-text)]"
+                    }`}
+                  >
+                    إجابة {player.name}
+                  </p>
+                  <p className="mt-2 text-base font-extrabold leading-relaxed text-[var(--th-text)]">
+                    {ans || "لم يكتب إجابة"}
+                  </p>
+                </div>
+              );
+            })}
           </div>
 
           {pointAwarded && (
@@ -218,14 +263,13 @@ export function MindMeldGame({
             </div>
           )}
 
-          {/* Host Controls: Award Match Point + Next Question */}
           {isHost ? (
             <div className="space-y-2.5">
               {!pointAwarded && (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={handleAwardMatch}
+                  onClick={() => void handleAwardMatch()}
                   className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--th-accent)] px-5 py-3.5 text-sm font-black text-[var(--th-accent-on)] transition active:scale-[0.98] glow-yellow"
                 >
                   <HeartHandshake className="h-5 w-5" />
@@ -236,7 +280,7 @@ export function MindMeldGame({
               <button
                 type="button"
                 disabled={busy}
-                onClick={handleNext}
+                onClick={() => void handleNext()}
                 className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--th-p2)] px-5 py-3.5 text-sm font-black text-[var(--th-p2-on)] transition active:scale-[0.98] glow-cyan"
               >
                 <span>السؤال التالي</span>

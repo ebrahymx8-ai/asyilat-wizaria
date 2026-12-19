@@ -16,7 +16,7 @@ import { SectionSwitcher } from "@/components/SectionSwitcher";
 import { useSection } from "@/components/SectionProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { createRoom, joinRoom } from "@/lib/gameService";
-import { GAMES_CATALOG } from "@/lib/couplesData";
+import { getAvailableGames } from "@/lib/couplesData";
 import { getSectionMeta } from "@/lib/sections";
 
 type EntryTab = "host" | "guest";
@@ -25,6 +25,7 @@ export default function HomePage() {
   const router = useRouter();
   const { section, setSection } = useSection();
   const sectionMeta = getSectionMeta(section);
+  const previewGames = getAvailableGames(section, 2);
 
   const [activeTab, setActiveTab] = useState<EntryTab>("host");
   const [hostName, setHostName] = useState("");
@@ -89,9 +90,11 @@ export default function HomePage() {
           <p className="mt-3 max-w-xs text-xs sm:text-sm leading-relaxed text-[var(--th-text-secondary)]">
             {sectionMeta.description} —{" "}
             <span className="font-extrabold text-[var(--th-p2-text)]">
-              6 ألعاب تفاعلية
+              {previewGames.length} ألعاب تفاعلية
             </span>{" "}
-            مباشرة من الجوال.
+            {section === "couples"
+              ? "ثنائية مباشرة من الجوال."
+              : "تدعم اللعب الجماعي لأكثر من لاعبين!"}
           </p>
         </header>
 
@@ -230,10 +233,10 @@ export default function HomePage() {
             /* Guest Form */
             <form onSubmit={handleJoinRoom} className="mt-5 space-y-4">
               <div className="rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--th-p2-banner-text)]">
-                أدخل <strong className="font-black text-[var(--th-accent-text)]">رقم الضيف</strong>{" "}
+                أدخل <strong className="font-black text-[var(--th-accent-text)]">رقم الغرفة</strong>{" "}
                 المكوّن من 4 أرقام للدخول الفوري كـ{" "}
-                <strong className="font-black text-[var(--th-p2-text)]">ضيف (P2)</strong>{" "}
-                وسيتطابق لون وقسم الغرفة تلقائياً!
+                <strong className="font-black text-[var(--th-p2-text)]">لاعب منضم</strong>{" "}
+                وسيتطابق لون وقسم الغرفة تلقائياً (أقسام الأولاد والبنات والأطفال تدعم أكثر من لاعبين)!
               </div>
 
               <div>
@@ -323,7 +326,7 @@ export default function HomePage() {
             </span>
           </div>
           <div className="grid grid-cols-3 gap-2">
-            {GAMES_CATALOG.map((game) => (
+            {previewGames.map((game) => (
               <div
                 key={game.id}
                 className="cyber-card flex flex-col items-center rounded-2xl px-2 py-3 text-center"

@@ -13,6 +13,7 @@ import {
   SkipForward,
   Sparkles,
   UserPlus,
+  Users,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
 import { RoomHeader } from "@/components/RoomHeader";
@@ -29,6 +30,7 @@ import { WouldYouRatherGame } from "@/components/games/WouldYouRatherGame";
 import { TruthDareGame } from "@/components/games/TruthDareGame";
 import { MemoryGame } from "@/components/games/MemoryGame";
 import { MindMeldGame } from "@/components/games/MindMeldGame";
+import { CategoriesGame } from "@/components/games/CategoriesGame";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import {
   joinRoom,
@@ -46,13 +48,19 @@ import {
   updateRoomSection,
 } from "@/lib/gameService";
 import { resolveRoomSection, type SectionId } from "@/lib/sections";
-import type { GameMode, PlayerDoc, RoomDoc, RoomSession } from "@/lib/types";
+import type {
+  GameMode,
+  RoomDoc,
+  RoomPlayersState,
+  RoomSession,
+} from "@/lib/types";
 
 const SKIPPABLE_MODES: GameMode[] = [
   "who_is_more",
   "would_you_rather",
   "truth_dare",
   "mind_meld",
+  "categories",
 ];
 
 export default function RoomPage() {
@@ -66,10 +74,12 @@ export default function RoomPage() {
 
   const [room, setRoom] = useState<RoomDoc | null>(null);
   const [roomNotFound, setRoomNotFound] = useState(false);
-  const [players, setPlayers] = useState<{
-    p1: PlayerDoc | null;
-    p2: PlayerDoc | null;
-  }>({ p1: null, p2: null });
+  const [players, setPlayers] = useState<RoomPlayersState>({
+    list: [],
+    p1: null,
+    p2: null,
+    byId: {},
+  });
 
   const [listenerVersion, setListenerVersion] = useState(0);
   const [localSummaryOpen, setLocalSummaryOpen] = useState(false);
@@ -83,9 +93,10 @@ export default function RoomPage() {
 
   const voiceMyRole = session?.role ?? "guest";
   const voiceMyName =
-    session?.playerKey === "p1"
+    (session?.playerKey && players.byId[session.playerKey]?.name) ||
+    (session?.playerKey === "p1"
       ? players.p1?.name || room?.hostName || session.name
-      : players.p2?.name || session?.name || "الضيف";
+      : session?.name || players.p2?.name || "الضيف");
 
   const mediaCall = useMediaCall({
     roomCode,
@@ -391,7 +402,11 @@ export default function RoomPage() {
           <div className="text-center space-y-1.5">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-3 py-1 text-xs font-black text-[var(--th-p2-text)]">
               <UserPlus className="h-3.5 w-3.5" />
-              <span>دعوة غرفة ثنائية</span>
+              <span>
+                {activeSection === "couples"
+                  ? "دعوة غرفة ثنائية"
+                  : "دعوة غرفة جماعية"}
+              </span>
             </span>
             <h1 className="text-xl font-black text-[var(--th-text)]">
               دخول غرفة {room.hostName}
@@ -459,8 +474,16 @@ export default function RoomPage() {
   const isHost = session.playerKey === "p1";
   const hostName = players.p1?.name || room.hostName || "المضيف";
   const guestName = players.p2?.name || "الضيف";
-  const isWaitingForGuest = room.status === "waiting" || !players.p2;
-  const canHostSkipQuestion = SKIPPABLE_MODES.includes(room.mode);
+  const myPlayerName =
+    players.byId[session.playerKey]?.name ||
+    (isHost ? hostName : session.name || guestName);
+  const totalPlayers = players.list.length;
+  const isGroupOnly = activeSection !== "couples" && totalPlayers > 2;
+  const isTwoPlayerGameHidden =
+    isGroupOnly && (room.mode === "xo" || room.mode === "memory");
+  const isWaitingForGuest = room.status === "waiting" || totalPlayers < 2;
+  const canHostSkipQuestion =
+    SKIPPABLE_MODES.includes(room.mode) && !isTwoPlayerGameHidden;
   const summaryVisible = localSummaryOpen;
 
   return (
@@ -539,7 +562,9 @@ export default function RoomPage() {
                 className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-2.5 py-1.5 text-xs font-black text-[var(--th-p2-text)] transition active:scale-95"
               >
                 <SkipForward className="h-3.5 w-3.5" />
-                <span>تبديل السؤال</span>
+                <span>
+                  {room.mode === "categories" ? "حرف جديد" : "تبديل السؤال"}
+                </span>
               </button>
             )}
 
@@ -574,6 +599,8 @@ export default function RoomPage() {
           <GameMenu
             isHost={isHost}
             hostName={hostName}
+            section={activeSection}
+            playerCount={totalPlayers}
             busy={actionBusy}
             onSelectGame={handleSelectGame}
           />
@@ -585,10 +612,55 @@ export default function RoomPage() {
           >
             <Award className="h-5 w-5" />
             <span>
-              {isHost ? "عرض ملخص الجلسة للطرفين" : "عرض ملخص الجلسة"}
+              {isHost
+                ? isGroupOnly
+                  ? "عرض ملخص الجلسة للجميع"
+                  : "عرض ملخص الجلسة للطرفين"
+                : "عرض ملخص الجلسة"}
             </span>
           </button>
         </div>
+      ) : isTwoPlayerGameHidden ? (
+        <section className="cyber-card-yellow rounded-3xl p-6 text-center space-y-4 animate-fade-in-up">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] text-[var(--th-accent-text)]">
+            <Users className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-black text-[var(--th-text)]">
+              تم التحويل للوضع الجماعي ({totalPlayers} لاعبين)
+            </h2>
+            <p className="text-xs font-bold leading-relaxed text-[var(--th-text-secondary)]">
+              ألعاب الشخصين (XO وذاكرة سريعة) تختفي تلقائياً عند وجود أكثر من
+              لاعبين وتظهر الألعاب الجماعية مثل «إنسان حيوان جماد نبات بلاد».
+            </p>
+          </div>
+          {isHost ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void handleSelectGame("categories")}
+                className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-[var(--th-p1)] px-4 py-3 text-xs font-black text-[var(--th-p1-on)] glow-pink transition active:scale-95 disabled:opacity-60"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>افتح إنسان حيوان جماد</span>
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleReturnToMenu}
+                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[var(--th-p2-border)] bg-[var(--th-p2-soft)] px-4 py-3 text-xs font-black text-[var(--th-p2-text)] transition active:scale-95 disabled:opacity-60"
+              >
+                <LayoutGrid className="h-4 w-4" />
+                <span>قائمة الألعاب الجماعية</span>
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs font-bold text-[var(--th-text-muted)]">
+              بانتظار {hostName} لاختيار لعبة جماعية...
+            </p>
+          )}
+        </section>
       ) : room.mode === "xo" ? (
         <XoGame
           roomCode={roomCode}
@@ -602,6 +674,7 @@ export default function RoomPage() {
         <WhoIsMoreGame
           roomCode={roomCode}
           room={room}
+          playersList={players.list}
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
@@ -610,6 +683,7 @@ export default function RoomPage() {
         <WouldYouRatherGame
           roomCode={roomCode}
           room={room}
+          playersList={players.list}
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
@@ -618,6 +692,7 @@ export default function RoomPage() {
         <TruthDareGame
           roomCode={roomCode}
           room={room}
+          playersList={players.list}
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
@@ -635,9 +710,19 @@ export default function RoomPage() {
         <MindMeldGame
           roomCode={roomCode}
           room={room}
+          playersList={players.list}
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
+        />
+      ) : room.mode === "categories" ? (
+        <CategoriesGame
+          roomCode={roomCode}
+          room={room}
+          playersList={players.list}
+          myKey={session.playerKey}
+          myName={myPlayerName}
+          onOpenSummary={() => void handleOpenSummary(isHost)}
         />
       ) : null}
 
@@ -649,13 +734,14 @@ export default function RoomPage() {
         room={room}
         hostName={hostName}
         guestName={guestName}
+        playersList={players.list}
       />
 
       {/* Realtime Room Chat Drawer & Floating Button */}
       <RoomChat
         roomCode={roomCode}
         myRole={session.role}
-        myName={isHost ? hostName : guestName}
+        myName={myPlayerName}
         section={activeSection}
         listenerVersion={listenerVersion}
       />

@@ -1,12 +1,13 @@
 import type { Timestamp } from "firebase/firestore";
 import type { SectionId } from "./sections";
 
-export type PlayerKey = "p1" | "p2";
+export type PlayerKey = string; // "p1" (host), "p2", "p3", ...
 export type PlayerRole = "host" | "guest";
 export type RoomStatus = "waiting" | "active";
 
 export type GameMode =
   | "menu"
+  | "categories"
   | "xo"
   | "who_is_more"
   | "would_you_rather"
@@ -18,9 +19,12 @@ export interface RoomScores {
   p1: number;
   p2: number;
   matchCount: number;
+  /** Per-player score map for multiplayer rooms (p1, p2, p3, ...) */
+  byPlayer?: Record<string, number>;
 }
 
 export type TimerDuration = 0 | 15 | 30 | 60;
+export type CategoriesTimerDuration = 0 | 30 | 60 | 90;
 
 export interface RoundTimerState {
   durationSec: TimerDuration;
@@ -43,35 +47,40 @@ export interface SessionStats {
 }
 
 export interface PlayerDoc {
+  id?: string;
   name: string;
   role: PlayerRole;
+  score?: number;
   isReady: boolean;
   lastAnswer: string | null;
   joinedAt: Timestamp | null;
   lastSeen?: Timestamp | null;
 }
 
+export interface RoomPlayersState {
+  list: PlayerDoc[];
+  p1: PlayerDoc | null;
+  p2: PlayerDoc | null;
+  byId: Record<string, PlayerDoc>;
+}
+
 /* ---------- Individual Game States ---------- */
 
 export interface XoGameState {
-  board: Array<PlayerKey | null>;
-  winner: PlayerKey | "draw" | null;
+  board: Array<"p1" | "p2" | null>;
+  winner: "p1" | "p2" | "draw" | null;
   winningLine: number[] | null;
   roundNumber: number;
-  starter: PlayerKey;
+  starter: "p1" | "p2";
 }
 
 export interface WhoIsMoreState {
   currentQuestionId?: string;
   usedQuestionIds?: string[];
   cycleNotice?: string | null;
-  /** Legacy fields kept optional for backward compatibility */
   order?: number[];
   step?: number;
-  answers: {
-    p1: PlayerKey | null;
-    p2: PlayerKey | null;
-  };
+  answers: Record<string, string | null>;
   revealed: boolean;
   matched: boolean | null;
 }
@@ -82,10 +91,7 @@ export interface WouldYouRatherState {
   cycleNotice?: string | null;
   order?: number[];
   step?: number;
-  answers: {
-    p1: "A" | "B" | null;
-    p2: "A" | "B" | null;
-  };
+  answers: Record<string, "A" | "B" | null>;
   revealed: boolean;
   matched: boolean | null;
 }
@@ -98,10 +104,7 @@ export interface TruthDareState {
   cardIndex?: number | null;
   usedTruth?: number[];
   usedDare?: number[];
-  skipsRemaining: {
-    p1: number;
-    p2: number;
-  };
+  skipsRemaining: Record<string, number>;
   completedCount: number;
   lastAction: string | null;
 }
@@ -109,7 +112,7 @@ export interface TruthDareState {
 export interface MemoryCardItem {
   id: number;
   symbolId: string;
-  matchedBy: PlayerKey | null;
+  matchedBy: "p1" | "p2" | null;
 }
 
 export interface MemoryGameState {
@@ -129,12 +132,36 @@ export interface MindMeldState {
   cycleNotice?: string | null;
   order?: number[];
   step?: number;
-  answers: {
-    p1: string | null;
-    p2: string | null;
-  };
+  answers: Record<string, string | null>;
   revealed: boolean;
   pointAwarded: boolean;
+}
+
+export type CategoryFieldKey =
+  | "human"
+  | "animal"
+  | "object"
+  | "plant"
+  | "country";
+
+export interface CategorySubmission {
+  playerId: string;
+  playerName: string;
+  answers: Record<CategoryFieldKey, string>;
+  submittedAt: number;
+}
+
+export interface CategoriesGameState {
+  letter: string;
+  usedLetters: string[];
+  roundNumber: number;
+  status: "playing" | "reviewing" | "finished";
+  startedAt: number;
+  durationSec: CategoriesTimerDuration;
+  submissions: Record<string, CategorySubmission>;
+  scoredFields?: Record<string, Record<CategoryFieldKey, number>>;
+  pointsCommitted?: boolean;
+  cycleNotice?: string | null;
 }
 
 export type GameStatePayload =
@@ -144,7 +171,8 @@ export type GameStatePayload =
   | WouldYouRatherState
   | TruthDareState
   | MemoryGameState
-  | MindMeldState;
+  | MindMeldState
+  | CategoriesGameState;
 
 export interface RoomDoc {
   hostName: string;
@@ -166,6 +194,7 @@ export interface RoomDoc {
 
 export interface RoomSession {
   roomCode: string;
+  /** Unique player document ID in couples_rooms/{roomCode}/players/{playerKey} (p1, p2, p3, ...) */
   playerKey: PlayerKey;
   role: PlayerRole;
   name: string;

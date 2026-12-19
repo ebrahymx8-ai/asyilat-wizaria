@@ -27,6 +27,10 @@ export interface GameMeta {
   tag: string;
   accent: "pink" | "cyan" | "yellow";
   emoji: string;
+  /** Hidden automatically when players.length > 2 in group sections */
+  twoPlayerOnly?: boolean;
+  /** If defined, game is shown only in these sections */
+  allowedSections?: SectionId[];
 }
 
 export interface QuestionItem {
@@ -42,18 +46,28 @@ export interface WouldYouRatherItem {
 
 export const GAMES_CATALOG: GameMeta[] = [
   {
+    id: "categories",
+    title: "إنسان حيوان جماد نبات بلاد",
+    subtitle: "حرف عشوائي، صفحة تعبئة مستقلة لكل لاعب ومقارنة سريعة للنقاط",
+    tag: "لعبة جماعية",
+    accent: "yellow",
+    emoji: "✍️",
+    allowedSections: ["boys", "girls", "kids"],
+  },
+  {
     id: "xo",
     title: "تحدي XO النيون",
-    subtitle: "جولة سريعة لحظية بين X الوردي و O السماوي",
-    tag: "تنافس مباشر",
+    subtitle: "جولة سريعة لحظية بين X و O للاعبَين",
+    tag: "تنافس ثنائي",
     accent: "pink",
     emoji: "⚡",
+    twoPlayerOnly: true,
   },
   {
     id: "who_is_more",
     title: "مين أكثر؟",
-    subtitle: "تصويت سري يُكشف معاً لاختبار نسبة التوافق",
-    tag: "توافق ثنائي",
+    subtitle: "تصويت سري يُكشف معاً لاختبار التوافق والضحك",
+    tag: "جماعي / ثنائي",
     accent: "cyan",
     emoji: "👀",
   },
@@ -76,20 +90,63 @@ export const GAMES_CATALOG: GameMeta[] = [
   {
     id: "memory",
     title: "ذاكرة سريعة",
-    subtitle: "شبكة 4×4 برموز نيون متطابقة بتناوب لحظي",
-    tag: "تركيز وسرعة",
+    subtitle: "شبكة 4×4 برموز متطابقة بتناوب لحظي للاعبَين",
+    tag: "تنافس ثنائي",
     accent: "cyan",
     emoji: "🧠",
+    twoPlayerOnly: true,
   },
   {
     id: "mind_meld",
     title: "تخمين الإجابة",
-    subtitle: "اكتبوا إجابتكم سراً واكتشفوا مدى تشابه تفكيركم",
+    subtitle: "اكتبوا إجاباتكم سراً واكتشفوا مدى تشابه تفكيركم",
     tag: "قراءة أفكار",
     accent: "yellow",
     emoji: "🔮",
   },
 ];
+
+export const CATEGORIES_LETTERS: string[] = [
+  "أ",
+  "ب",
+  "ت",
+  "ج",
+  "ح",
+  "خ",
+  "د",
+  "ر",
+  "ز",
+  "س",
+  "ش",
+  "ص",
+  "ط",
+  "ع",
+  "ف",
+  "ق",
+  "ك",
+  "ل",
+  "م",
+  "ن",
+  "هـ",
+  "و",
+  "ي",
+];
+
+export function getAvailableGames(
+  section: SectionId,
+  playerCount: number
+): GameMeta[] {
+  const isGroupOnly = section !== "couples" && playerCount > 2;
+  return GAMES_CATALOG.filter((game) => {
+    if (game.allowedSections && !game.allowedSections.includes(section)) {
+      return false;
+    }
+    if (isGroupOnly && game.twoPlayerOnly) {
+      return false;
+    }
+    return true;
+  });
+}
 
 /* =========================================================
    1. أسئلة «مين أكثر؟» (20 عادي + 12 محرج جداً)

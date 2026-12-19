@@ -15,24 +15,32 @@ import {
   RefreshCw,
   ShieldCheck,
   User,
+  Users,
   Video,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
 import { SectionSwitcher } from "@/components/SectionSwitcher";
+import { getPlayerScore } from "@/lib/gameService";
 import {
   isSpicyAllowedForSection,
   resolveRoomSection,
   type SectionId,
 } from "@/lib/sections";
 import type { UiCallState } from "@/hooks/useMediaCall";
-import type { CallType, PlayerDoc, PlayerKey, RoomDoc } from "@/lib/types";
+import type {
+  CallType,
+  PlayerDoc,
+  PlayerKey,
+  RoomDoc,
+  RoomPlayersState,
+} from "@/lib/types";
 
 const ONLINE_THRESHOLD_MS = 35_000;
 
 interface RoomHeaderProps {
   roomCode: string;
   room: RoomDoc;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  players: RoomPlayersState;
   myKey: PlayerKey;
   sectionBusy?: boolean;
   spicyBusy?: boolean;
@@ -102,6 +110,12 @@ export function RoomHeader({
   const allowSpicy = isSpicyAllowedForSection(activeSection);
   const spicyActive = allowSpicy && Boolean(room.spicyMode);
 
+  const totalPlayers = players.list.length;
+  const onlinePlayersCount = players.list.filter((p) =>
+    isPlayerOnline(p, p.id === myKey, nowMs)
+  ).length;
+  const isMultiplayerView = activeSection !== "couples" && totalPlayers > 2;
+
   const hostOnline = isPlayerOnline(players.p1, myKey === "p1", nowMs);
   const guestOnline = isPlayerOnline(players.p2, myKey === "p2", nowMs);
 
@@ -125,7 +139,7 @@ export function RoomHeader({
   function handleCopyLink() {
     if (typeof window === "undefined") return;
     const url = `${window.location.origin}/room/${roomCode}`;
-    const inviteText = `ادخل معي غرفة "أسئلة وزارية" ⚡\nرقم الضيف: ${roomCode}\nالرابط المباشر: ${url}`;
+    const inviteText = `ادخل معي غرفة "أسئلة وزارية" ⚡\nرقم الغرفة: ${roomCode}\nالرابط المباشر: ${url}`;
     copyText(inviteText, "link");
   }
 
@@ -139,11 +153,24 @@ export function RoomHeader({
 
   return (
     <header className="cyber-card sticky top-2 z-30 space-y-2.5 rounded-2xl p-3 sm:p-3.5">
-      {/* Row 1: Compact Adaptive Logo + Role Badge + Exit */}
+      {/* Row 1: Compact Adaptive Logo + Online Players Pill + Role Badge + Exit */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--th-border-subtle)] pb-2.5">
         <CyberLogo variant="compact" sectionOverride={activeSection} />
 
         <div className="flex items-center gap-1.5">
+          {/* Online Players Count Pill (shown in group sections / multiplayer) */}
+          {activeSection !== "couples" && (
+            <div
+              title="عدد اللاعبين المتصلين في الغرفة"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] px-2 py-1 text-[11px] font-black text-[var(--th-text)]"
+            >
+              <Users className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="cyber-num">
+                {onlinePlayersCount}/{Math.max(1, totalPlayers)}
+              </span>
+            </div>
+          )}
+
           {/* Role Badge */}
           <div
             className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-black ${
@@ -244,7 +271,7 @@ export function RoomHeader({
               disabled={!canStartCall || callBusy || callState !== "idle"}
               title={
                 !canStartCall
-                  ? "بانتظار دخول الطرف الآخر للغرفة"
+                  ? "بانتظار دخول لاعب آخر للغرفة"
                   : callState !== "idle"
                   ? "هناك مكالمة نشطة حالياً"
                   : "بدء مكالمة صوتية مباشرة"
@@ -269,7 +296,7 @@ export function RoomHeader({
               disabled={!canStartCall || callBusy || callState !== "idle"}
               title={
                 !canStartCall
-                  ? "بانتظار دخول الطرف الآخر للغرفة"
+                  ? "بانتظار دخول لاعب آخر للغرفة"
                   : callState !== "idle"
                   ? "هناك مكالمة نشطة حالياً"
                   : "بدء مكالمة فيديو مباشرة"
@@ -301,88 +328,143 @@ export function RoomHeader({
         </div>
       </div>
 
-      {/* Row 3: Players with Live Presence Indicators & Scoreboard */}
-      <div className="grid grid-cols-3 gap-2">
-        {/* Host Score + Presence (p1) */}
-        <div
-          className={`flex flex-col items-center rounded-xl border px-2 py-1.5 ${
-            myKey === "p1"
-              ? "border-[var(--th-p1-border)] bg-[var(--th-p1-soft)]"
-              : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)]"
-          }`}
-        >
-          <span className="max-w-full truncate text-[11px] font-bold text-[var(--th-p1-text)]">
-            {hostDisplayName}
-          </span>
-          <span className="cyber-num text-base font-black leading-tight text-[var(--th-p1)]">
-            {room.scores?.p1 ?? 0}
-          </span>
-          <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] font-extrabold">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                hostOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
-              }`}
-            />
-            <span
-              className={
-                hostOnline ? "text-emerald-500" : "text-[var(--th-text-muted)]"
-              }
-            >
-              {hostOnline ? "متصل" : "غير متصل"}
+      {/* Row 3: Players & Live Scoreboard (2-Player HUD or Multiplayer Strip) */}
+      {isMultiplayerView ? (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between px-0.5 text-[10px] font-extrabold text-[var(--th-text-muted)]">
+            <span className="inline-flex items-center gap-1">
+              <Users className="h-3 w-3 text-[var(--th-p1)]" />
+              <span>
+                اللاعبون المتصلون: {onlinePlayersCount} من {totalPlayers}
+              </span>
             </span>
-          </span>
-        </div>
-
-        {/* Compatibility / Match Counter */}
-        <div className="flex flex-col items-center justify-center rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2 py-1.5">
-          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--th-accent-text)]">
-            <HeartHandshake className="h-3 w-3" />
-            <span>التوافق</span>
-          </span>
-          <span className="cyber-num text-lg font-black text-[var(--th-accent-text)] text-glow-yellow">
-            {room.scores?.matchCount ?? 0}
-          </span>
-        </div>
-
-        {/* Guest Score + Presence (p2) */}
-        <div
-          className={`flex flex-col items-center rounded-xl border px-2 py-1.5 ${
-            myKey === "p2"
-              ? "border-[var(--th-p2-border)] bg-[var(--th-p2-soft)]"
-              : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)]"
-          }`}
-        >
-          <span className="max-w-full truncate text-[11px] font-bold text-[var(--th-p2-text)]">
-            {guestDisplayName}
-          </span>
-          <span className="cyber-num text-base font-black leading-tight text-[var(--th-p2)]">
-            {room.scores?.p2 ?? 0}
-          </span>
-          <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] font-extrabold">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                guestOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
-              }`}
-            />
-            <span
-              className={
-                guestOnline ? "text-emerald-500" : "text-[var(--th-text-muted)]"
-              }
-            >
-              {guestOnline ? "متصل" : "غير متصل"}
+            <span className="inline-flex items-center gap-1 text-[var(--th-accent-text)]">
+              <HeartHandshake className="h-3 w-3" />
+              <span>التوافق: {room.scores?.matchCount ?? 0}</span>
             </span>
-          </span>
-        </div>
-      </div>
+          </div>
 
-      {/* Row 4: Section Switcher (Couples / Boys / Girls) + Spicy Mode Level Control */}
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            {players.list.map((player) => {
+              const pid = player.id ?? "";
+              const online = isPlayerOnline(player, pid === myKey, nowMs);
+              const score = getPlayerScore(room.scores, pid);
+              const isMe = pid === myKey;
+              return (
+                <div
+                  key={pid}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 ${
+                    isMe
+                      ? "border-[var(--th-p1-border)] bg-[var(--th-p1-soft)]"
+                      : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)]"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      online ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                    }`}
+                  />
+                  {player.role === "host" && (
+                    <Crown className="h-3 w-3 text-[var(--th-p1)]" />
+                  )}
+                  <span className="max-w-[78px] truncate text-[11px] font-black text-[var(--th-text)]">
+                    {player.name}
+                  </span>
+                  <span className="cyber-num rounded-md bg-[var(--th-surface)] px-1.5 py-0.5 text-[11px] font-black text-[var(--th-p1)]">
+                    {score}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-3 gap-2">
+          {/* Host Score + Presence (p1) */}
+          <div
+            className={`flex flex-col items-center rounded-xl border px-2 py-1.5 ${
+              myKey === "p1"
+                ? "border-[var(--th-p1-border)] bg-[var(--th-p1-soft)]"
+                : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)]"
+            }`}
+          >
+            <span className="max-w-full truncate text-[11px] font-bold text-[var(--th-p1-text)]">
+              {hostDisplayName}
+            </span>
+            <span className="cyber-num text-base font-black leading-tight text-[var(--th-p1)]">
+              {getPlayerScore(room.scores, "p1")}
+            </span>
+            <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] font-extrabold">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  hostOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                }`}
+              />
+              <span
+                className={
+                  hostOnline
+                    ? "text-emerald-500"
+                    : "text-[var(--th-text-muted)]"
+                }
+              >
+                {hostOnline ? "متصل" : "غير متصل"}
+              </span>
+            </span>
+          </div>
+
+          {/* Compatibility / Match Counter */}
+          <div className="flex flex-col items-center justify-center rounded-xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-2 py-1.5">
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[var(--th-accent-text)]">
+              <HeartHandshake className="h-3 w-3" />
+              <span>التوافق</span>
+            </span>
+            <span className="cyber-num text-lg font-black text-[var(--th-accent-text)] text-glow-yellow">
+              {room.scores?.matchCount ?? 0}
+            </span>
+          </div>
+
+          {/* Guest Score + Presence (p2) */}
+          <div
+            className={`flex flex-col items-center rounded-xl border px-2 py-1.5 ${
+              myKey === "p2"
+                ? "border-[var(--th-p2-border)] bg-[var(--th-p2-soft)]"
+                : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)]"
+            }`}
+          >
+            <span className="max-w-full truncate text-[11px] font-bold text-[var(--th-p2-text)]">
+              {guestDisplayName}
+            </span>
+            <span className="cyber-num text-base font-black leading-tight text-[var(--th-p2)]">
+              {getPlayerScore(room.scores, "p2")}
+            </span>
+            <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] font-extrabold">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  guestOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                }`}
+              />
+              <span
+                className={
+                  guestOnline
+                    ? "text-emerald-500"
+                    : "text-[var(--th-text-muted)]"
+                }
+              >
+                {guestOnline ? "متصل" : "غير متصل"}
+              </span>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Row 4: Section Switcher + Spicy Mode Level Control */}
       <div className="space-y-2 border-t border-[var(--th-border-subtle)] pt-2">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[var(--th-text-muted)]">
             <Layers className="h-3.5 w-3.5 text-[var(--th-p1)]" />
             <span>القسم</span>
           </span>
-          <div className={isHost ? "flex-1 max-w-[260px]" : ""}>
+          <div className={isHost ? "flex-1 max-w-[275px]" : ""}>
             <SectionSwitcher
               compact
               value={activeSection}

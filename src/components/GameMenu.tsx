@@ -1,13 +1,16 @@
 "use client";
 
 import React from "react";
-import { ChevronLeft, Crown, Lock, Sparkles } from "lucide-react";
-import { GAMES_CATALOG, type GameMeta } from "@/lib/couplesData";
+import { ChevronLeft, Crown, Lock, Sparkles, Users } from "lucide-react";
+import { getAvailableGames, type GameMeta } from "@/lib/couplesData";
+import type { SectionId } from "@/lib/sections";
 import type { GameMode } from "@/lib/types";
 
 interface GameMenuProps {
   isHost: boolean;
   hostName: string;
+  section: SectionId;
+  playerCount: number;
   busy: boolean;
   onSelectGame: (mode: Exclude<GameMode, "menu">) => void;
 }
@@ -36,9 +39,14 @@ const ACCENT_STYLES: Record<
 export function GameMenu({
   isHost,
   hostName,
+  section,
+  playerCount,
   busy,
   onSelectGame,
 }: GameMenuProps) {
+  const games = getAvailableGames(section, playerCount);
+  const isGroupOnly = section !== "couples" && playerCount > 2;
+
   return (
     <section className="space-y-4 animate-fade-in-up">
       {/* Header Banner */}
@@ -58,21 +66,32 @@ export function GameMenu({
           <div>
             <h2 className="text-base font-black text-[var(--th-text)]">
               {isHost
-                ? "اختر اللعبة لفتحها للطرفين معاً"
+                ? "اختر اللعبة لفتحها للجميع معاً"
                 : `بانتظار ${hostName} لاختيار اللعبة...`}
             </h2>
             <p className="text-xs text-[var(--th-text-secondary)]">
               {isHost
-                ? "بمجرد الضغط على أي لعبة ستظهر فوراً على شاشة شريكك."
+                ? "بمجرد الضغط على أي لعبة ستظهر فوراً على شاشات جميع اللاعبين."
                 : "ستفتح اللعبة تلقائياً على شاشتك فور اختيارها من المضيف."}
             </p>
           </div>
         </div>
       </div>
 
-      {/* 6 Interactive Games Grid */}
+      {/* Group Mode Auto-Filter Notice when > 2 Players */}
+      {isGroupOnly && (
+        <div className="flex items-center gap-2 rounded-2xl border border-[var(--th-accent-border)] bg-[var(--th-accent-soft)] px-3.5 py-2.5 text-xs font-extrabold text-[var(--th-accent-text)]">
+          <Users className="h-4 w-4 shrink-0" />
+          <span>
+            الوضع الجماعي مفعّل ({playerCount} لاعبين) — تم إخفاء ألعاب الشخصين
+            تلقائياً وإظهار الألعاب الجماعية فقط.
+          </span>
+        </div>
+      )}
+
+      {/* Available Games Grid */}
       <div className="grid grid-cols-1 gap-3">
-        {GAMES_CATALOG.map((game) => {
+        {games.map((game) => {
           const style = ACCENT_STYLES[game.accent];
           return (
             <button
