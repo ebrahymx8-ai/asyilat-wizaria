@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Crown,
   Loader2,
@@ -36,6 +36,9 @@ const QUICK_REACTIONS: string[] = [
   "كذاب!",
 ];
 
+const BUBBLE_AUTO_HIDE_MS = 4500;
+const BUBBLE_EXIT_ANIM_MS = 220;
+
 function formatTime(msg: ChatMessage): string {
   try {
     if (!msg.createdAt || typeof msg.createdAt.toDate !== "function") {
@@ -65,19 +68,68 @@ export function RoomChat({
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
+  // Floating Bubble Toast state (with smooth enter/exit transition)
+  const [bubbleMessage, setBubbleMessage] = useState<ChatMessage | null>(null);
+  const [bubbleVisible, setBubbleVisible] = useState(false);
+
   const openRef = useRef(open);
   const initializedRef = useRef(false);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const unmountTimerRef = useRef<number | null>(null);
 
   const sectionMeta = getSectionMeta(section);
+
+  const clearBubbleTimers = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    if (unmountTimerRef.current !== null) {
+      window.clearTimeout(unmountTimerRef.current);
+      unmountTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissBubble = useCallback(() => {
+    clearBubbleTimers();
+    setBubbleVisible(false);
+    unmountTimerRef.current = window.setTimeout(() => {
+      setBubbleMessage(null);
+      unmountTimerRef.current = null;
+    }, BUBBLE_EXIT_ANIM_MS);
+  }, [clearBubbleTimers]);
+
+  const showFloatingBubble = useCallback(
+    (msg: ChatMessage) => {
+      clearBubbleTimers();
+      setBubbleMessage(msg);
+      // Trigger smooth enter transition on next frame
+      window.requestAnimationFrame(() => {
+        setBubbleVisible(true);
+      });
+      hideTimerRef.current = window.setTimeout(() => {
+        dismissBubble();
+      }, BUBBLE_AUTO_HIDE_MS);
+    },
+    [clearBubbleTimers, dismissBubble]
+  );
+
+  // Clean up timers on unmount
+  useEffect(() => {
+    return () => clearBubbleTimers();
+  }, [clearBubbleTimers]);
 
   useEffect(() => {
     openRef.current = open;
     if (open) {
       setUnreadCount(0);
+      clearBubbleTimers();
+      setBubbleVisible(false);
+      setBubbleMessage(null);
     }
-  }, [open]);
+  }, [open, clearBubbleTimers]);
 
   // Realtime Firestore messages listener
   useEffect(() => {
@@ -89,6 +141,7 @@ export function RoomChat({
         setMessages(nextMessages);
         setChatError(null);
 
+        // Initial load: seed seen IDs so existing old messages NEVER trigger unread/bubble
         if (!initializedRef.current) {
           nextMessages.forEach((m) => seenIdsRef.current.add(m.id));
           initializedRef.current = true;
@@ -96,17 +149,24 @@ export function RoomChat({
         }
 
         let newlyUnread = 0;
+        let latestPartnerMsg: ChatMessage | null = null;
+
         for (const m of nextMessages) {
           if (!seenIdsRef.current.has(m.id)) {
             seenIdsRef.current.add(m.id);
             if (!openRef.current && m.senderRole !== myRole) {
               newlyUnread += 1;
+              latestPartnerMsg = m;
             }
           }
         }
 
         if (newlyUnread > 0) {
           setUnreadCount((prev) => prev + newlyUnread);
+        }
+
+        if (latestPartnerMsg && !openRef.current) {
+          showFloatingBubble(latestPartnerMsg);
         }
       },
       () => {
@@ -115,7 +175,7 @@ export function RoomChat({
     );
 
     return () => unsub();
-  }, [roomCode, myRole, listenerVersion]);
+  }, [roomCode, myRole, listenerVersion, showFloatingBubble]);
 
   // Auto-scroll to latest message when opened or when new messages arrive
   useEffect(() => {
@@ -125,6 +185,14 @@ export function RoomChat({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [open, messages.length]);
+
+  function handleOpenFromBubble() {
+    clearBubbleTimers();
+    setBubbleVisible(false);
+    setBubbleMessage(null);
+    setUnreadCount(0);
+    setOpen(true);
+  }
 
   async function handleSendText(rawText: string) {
     const clean = rawText.trim().slice(0, MAX_CHAT_MESSAGE_LENGTH);
@@ -148,8 +216,87 @@ export function RoomChat({
     void handleSendText(draft);
   }
 
+  const bubbleIsHost = bubbleMessage?.senderRole === "host";
+
   return (
     <>
+      {/* Floating Chat Bubble / Toast above the FAB when chat is closed */}
+      {!open && bubbleMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          onClick={handleOpenFromBubble}
+          className={`fixed bottom-20 left-4 z-40 w-[min(285px,calc(100vw-2rem))] cursor-pointer rounded-2xl border-2 p-3 text-right transition-all duration-200 ease-out ${
+            bubbleVisible
+              ? "translate-y-0 scale-100 opacity-100"
+              : "pointer-events-none translate-y-2 scale-95 opacity-0"
+          } ${
+            bubbleIsHost
+              ? "border-[var(--th-p1)] bg-[var(--th-surface)] glow-pink"
+              : "border-[var(--th-p2)] bg-[var(--th-surface)] glow-cyan"
+          }`}
+          style={{
+            backdropFilter: "blur(16px)",
+            WebkitBackdropFilter: "blur(16px)",
+          }}
+        >
+          {/* Header Row: Sender Name + Dismiss (×) Button */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                  bubbleIsHost
+                    ? "bg-[var(--th-p1-soft)] text-[var(--th-p1-text)]"
+                    : "bg-[var(--th-p2-soft)] text-[var(--th-p2-text)]"
+                }`}
+              >
+                {bubbleIsHost ? (
+                  <Crown className="h-3 w-3" />
+                ) : (
+                  <User className="h-3 w-3" />
+                )}
+              </span>
+              <span
+                className={`truncate text-xs font-black ${
+                  bubbleIsHost
+                    ? "text-[var(--th-p1-text)]"
+                    : "text-[var(--th-p2-text)]"
+                }`}
+              >
+                {bubbleMessage.senderName}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                dismissBubble();
+              }}
+              aria-label="إخفاء الإشعار"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text-muted)] transition hover:text-[var(--th-text)] active:scale-90"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Clamped Message Preview (Max 2 lines) */}
+          <p className="mt-1.5 line-clamp-2 break-words text-xs font-bold leading-relaxed text-[var(--th-text)]">
+            {bubbleMessage.text}
+          </p>
+
+          {/* Subtle Bubble Pointer Tail pointing toward FAB */}
+          <span
+            aria-hidden="true"
+            className={`absolute -bottom-2 left-6 h-3.5 w-3.5 rotate-45 border-r-2 border-b-2 bg-[var(--th-surface-solid)] ${
+              bubbleIsHost
+                ? "border-[var(--th-p1)]"
+                : "border-[var(--th-p2)]"
+            }`}
+          />
+        </div>
+      )}
+
       {/* Floating Chat Button (FAB) with Unread Counter Badge */}
       <button
         type="button"
@@ -187,7 +334,7 @@ export function RoomChat({
             onClick={(e) => e.stopPropagation()}
             className="cyber-card animate-fade-in-up flex h-[78dvh] max-h-[620px] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border-b-0 sm:rounded-3xl sm:border-b"
           >
-            {/* Drawer Handle (Mobile Visual Cue) */}
+            {/* Drawer Handle */}
             <div className="flex justify-center pt-2.5 sm:hidden">
               <span className="h-1 w-10 rounded-full bg-[var(--th-border)]" />
             </div>
@@ -236,7 +383,8 @@ export function RoomChat({
                   const isMine = msg.senderRole === myRole;
                   const isHostMsg = msg.senderRole === "host";
                   const isShortEmoji =
-                    msg.text.length <= 4 && !/[A-Za-z0-9\u0600-\u06FF]/.test(msg.text);
+                    msg.text.length <= 4 &&
+                    !/[A-Za-z0-9\u0600-\u06FF]/.test(msg.text);
 
                   return (
                     <div
@@ -266,7 +414,9 @@ export function RoomChat({
 
                       <div
                         className={`max-w-[82%] break-words rounded-2xl border px-3.5 py-2.5 leading-relaxed ${
-                          isShortEmoji ? "text-2xl py-1.5 px-4" : "text-sm font-bold"
+                          isShortEmoji
+                            ? "px-4 py-1.5 text-2xl"
+                            : "text-sm font-bold"
                         } ${
                           isMine
                             ? isHostMsg
