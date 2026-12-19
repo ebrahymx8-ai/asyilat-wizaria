@@ -53,6 +53,7 @@ import type {
   MindMeldState,
   PlayerDoc,
   PlayerKey,
+  PlayerPresenceState,
   PlayerRole,
   RoomDoc,
   RoomPlayersState,
@@ -568,6 +569,9 @@ export async function createRoom(
     score: 0,
     isReady: true,
     lastAnswer: null,
+    presence: "online" satisfies PlayerPresenceState,
+    leftAt: null,
+    leftAtMs: null,
     joinedAt: serverTimestamp(),
     lastSeen: serverTimestamp(),
   });
@@ -658,6 +662,9 @@ export async function joinRoom(
     score: 0,
     isReady: true,
     lastAnswer: null,
+    presence: "online" satisfies PlayerPresenceState,
+    leftAt: null,
+    leftAtMs: null,
     joinedAt: serverTimestamp(),
     lastSeen: serverTimestamp(),
   });
@@ -971,7 +978,257 @@ export async function sendPlayerHeartbeat(
   // Use updateDoc (not setDoc merge) so a kicked player's deleted doc is NEVER resurrected!
   await updateDoc(playerRef, {
     lastSeen: serverTimestamp(),
+    presence: "online" satisfies PlayerPresenceState,
+    leftAt: null,
+    leftAtMs: null,
   });
+}
+
+export async function updatePlayerPresence(
+  roomCode: string,
+  playerKey: PlayerKey,
+  presence: PlayerPresenceState
+): Promise<void> {
+  if (!roomCode || !playerKey) return;
+  const db = getDbOrThrow();
+  const playerRef = doc(db, ROOMS_COLLECTION, roomCode, "players", playerKey);
+  if (presence === "online") {
+    await updateDoc(playerRef, {
+      presence: "online",
+      lastSeen: serverTimestamp(),
+      leftAt: null,
+      leftAtMs: null,
+    });
+  } else {
+    await updateDoc(playerRef, {
+      presence,
+      leftAt: serverTimestamp(),
+      leftAtMs: Date.now(),
+    });
+  }
+}
+
+/**
+ * Best-effort keepalive Firestore REST PATCH for pagehide / beforeunload
+ * so closing the browser tab or app still updates `presence` reliably.
+ */
+export function sendPresenceKeepaliveBeacon(
+  roomCode: string,
+  playerKey: PlayerKey,
+  presence: "away" | "left"
+): void {
+  if (typeof window === "undefined" || !roomCode || !playerKey) return;
+  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
+  if (!projectId || !apiKey) return;
+
+  const nowMs = Date.now();
+  const url =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+    `/databases/(default)/documents/${ROOMS_COLLECTION}/${encodeURIComponent(roomCode)}` +
+    `/players/${encodeURIComponent(playerKey)}` +
+    `?updateMask.fieldPaths=presence&updateMask.fieldPaths=leftAtMs&key=${encodeURIComponent(apiKey)}`;
+
+  const payload = JSON.stringify({
+    fields: {
+      presence: { stringValue: presence },
+      leftAtMs: { integerValue: String(nowMs) },
+    },
+  });
+
+  try {
+    void fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {
+      // Ignore network abort on unload
+    });
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Ensures no active game round stalls when a player permanently leaves the room
+ * (whether via explicit Exit or tab close), recalculating completion thresholds
+ * across all remaining active players (`presence !== "left"`).
+ */
+export async function reconcileActiveGameOnPlayerLeave(
+  roomCode: string,
+  departedPlayerId: PlayerKey
+): Promise<void> {
+  if (!roomCode || !departedPlayerId) return;
+  const db = getDbOrThrow();
+  const roomRef = doc(db, ROOMS_COLLECTION, roomCode);
+  const playersCol = collection(db, ROOMS_COLLECTION, roomCode, "players");
+  const playersSnap = await getDocs(playersCol);
+
+  const activeIds: string[] = [];
+  playersSnap.forEach((d) => {
+    const p = d.data() as PlayerDoc;
+    if (d.id !== departedPlayerId && p.presence !== "left") {
+      activeIds.push(d.id);
+    }
+  });
+  activeIds.sort((a, b) => {
+    const na = Number.parseInt(a.replace(/\D/g, ""), 10) || 0;
+    const nb = Number.parseInt(b.replace(/\D/g, ""), 10) || 0;
+    return na - nb;
+  });
+
+  if (activeIds.length < 2) return;
+
+  let checkBaraSalfaVotes = false;
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+
+    let nextTurn = room.currentTurn;
+    let nextGameState: GameStatePayload = room.gameState;
+    let nextScores = room.scores;
+    let changed = false;
+
+    if (nextTurn === departedPlayerId) {
+      nextTurn = activeIds[0] ?? "p1";
+      changed = true;
+    }
+
+    if (room.mode === "who_is_more") {
+      const state = room.gameState as WhoIsMoreState;
+      if (!state.revealed) {
+        const answers = state.answers ?? {};
+        const allActiveAnswered = activeIds.every((id) => Boolean(answers[id]));
+        if (allActiveAnswered) {
+          const vals = activeIds.map((id) => answers[id]).filter(Boolean);
+          const matched = vals.length >= 2 && vals.every((v) => v === vals[0]);
+          if (matched) {
+            nextScores = {
+              ...nextScores,
+              matchCount: (nextScores.matchCount ?? 0) + 1,
+            };
+          }
+          nextGameState = {
+            ...state,
+            revealed: true,
+            matched,
+          } satisfies WhoIsMoreState;
+          changed = true;
+        }
+      }
+    } else if (room.mode === "would_you_rather") {
+      const state = room.gameState as WouldYouRatherState;
+      if (!state.revealed) {
+        const answers = state.answers ?? {};
+        const allActiveAnswered = activeIds.every((id) => Boolean(answers[id]));
+        if (allActiveAnswered) {
+          const vals = activeIds.map((id) => answers[id]).filter(Boolean);
+          const matched = vals.length >= 2 && vals.every((v) => v === vals[0]);
+          if (matched) {
+            nextScores = {
+              ...nextScores,
+              matchCount: (nextScores.matchCount ?? 0) + 1,
+            };
+          }
+          nextGameState = {
+            ...state,
+            revealed: true,
+            matched,
+          } satisfies WouldYouRatherState;
+          changed = true;
+        }
+      }
+    } else if (room.mode === "mind_meld") {
+      const state = room.gameState as MindMeldState;
+      if (!state.revealed) {
+        const answers = state.answers ?? {};
+        const allActiveAnswered = activeIds.every(
+          (id) =>
+            typeof answers[id] === "string" &&
+            (answers[id] as string).trim().length > 0
+        );
+        if (allActiveAnswered) {
+          nextGameState = {
+            ...state,
+            revealed: true,
+          } satisfies MindMeldState;
+          changed = true;
+        }
+      }
+    } else if (room.mode === "categories") {
+      const state = room.gameState as CategoriesGameState;
+      const curStatus = state.roundStatus ?? state.status;
+      if (curStatus === "playing") {
+        const subs = state.submissions ?? {};
+        const allActiveSubmitted = activeIds.every((id) => Boolean(subs[id]));
+        if (allActiveSubmitted) {
+          const scoredFields = computeCategoriesAutoScores(state.letter, subs);
+          nextGameState = {
+            ...state,
+            status: "reviewing",
+            roundStatus: "reviewing",
+            scoredFields,
+            pointsCommitted: false,
+          } satisfies CategoriesGameState;
+          changed = true;
+        }
+      }
+    } else if (room.mode === "bara_salfa") {
+      checkBaraSalfaVotes = true;
+    }
+
+    if (changed) {
+      tx.update(roomRef, {
+        currentTurn: nextTurn,
+        scores: nextScores,
+        gameState: nextGameState,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+
+  if (checkBaraSalfaVotes) {
+    const roundRef = doc(
+      db,
+      ROOMS_COLLECTION,
+      roomCode,
+      BARA_SALFA_ROUND_COLLECTION,
+      BARA_SALFA_CURRENT_DOC
+    );
+    const rSnap = await getDoc(roundRef);
+    if (rSnap.exists()) {
+      const rData = rSnap.data() as BaraSalfaRoundDoc;
+      if (rData.phase === "voting") {
+        const votes = rData.votes ?? {};
+        const allActiveVoted = activeIds.every((id) => Boolean(votes[id]));
+        if (allActiveVoted) {
+          await revealBaraSalfaResult(roomCode);
+        }
+      }
+    }
+  }
+}
+
+export async function leaveRoomGracefully(
+  roomCode: string,
+  playerKey: PlayerKey
+): Promise<void> {
+  if (!roomCode || !playerKey) return;
+  const db = getDbOrThrow();
+
+  await Promise.allSettled([
+    updatePlayerPresence(roomCode, playerKey, "left"),
+    deleteDoc(doc(db, ROOMS_COLLECTION, roomCode, "callParticipants", playerKey)),
+  ]);
+
+  try {
+    await reconcileActiveGameOnPlayerLeave(roomCode, playerKey);
+  } catch {
+    // Ignore transient race on leave
+  }
 }
 
 export async function resyncRoomSnapshot(roomCode: string): Promise<{

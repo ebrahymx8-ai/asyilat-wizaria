@@ -18,6 +18,8 @@ import {
   Users,
   UserX,
   Video,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
 import { SectionSwitcher } from "@/components/SectionSwitcher";
@@ -57,23 +59,57 @@ interface RoomHeaderProps {
   onResync?: () => Promise<void> | void;
   onOpenSummary?: () => void;
   onRequestKickPlayer?: (playerId: PlayerKey, playerName: string) => void;
+  alertsMuted?: boolean;
+  onToggleAlertsMute?: () => void;
   onExit?: () => void;
 }
 
-function isPlayerOnline(
+type ResolvedPresence = "online" | "away" | "left";
+
+function resolvePlayerPresence(
   player: PlayerDoc | null,
   isSelf: boolean,
   nowMs: number
-): boolean {
+): ResolvedPresence {
+  if (!player) return "left";
+  if (player.presence === "left") return "left";
+  if (player.presence === "away") return "away";
   if (isSelf) {
-    return typeof navigator !== "undefined" ? navigator.onLine : true;
+    return typeof navigator !== "undefined" && !navigator.onLine
+      ? "left"
+      : "online";
   }
-  if (!player) return false;
   const ts = player.lastSeen ?? player.joinedAt;
   if (!ts || typeof ts.toMillis !== "function") {
-    return true;
+    return "online";
   }
-  return nowMs - ts.toMillis() <= ONLINE_THRESHOLD_MS;
+  return nowMs - ts.toMillis() <= ONLINE_THRESHOLD_MS ? "online" : "left";
+}
+
+function getPresenceBadgeStyle(status: ResolvedPresence): {
+  dotClass: string;
+  textClass: string;
+  label: string;
+} {
+  if (status === "away") {
+    return {
+      dotClass: "bg-orange-500 animate-pulse",
+      textClass: "text-orange-500",
+      label: "خارج التطبيق",
+    };
+  }
+  if (status === "left") {
+    return {
+      dotClass: "bg-rose-500",
+      textClass: "text-rose-500",
+      label: "غادر",
+    };
+  }
+  return {
+    dotClass: "bg-emerald-500 animate-pulse",
+    textClass: "text-emerald-500",
+    label: "متصل",
+  };
 }
 
 export function RoomHeader({
@@ -95,6 +131,8 @@ export function RoomHeader({
   onResync,
   onOpenSummary,
   onRequestKickPlayer,
+  alertsMuted = false,
+  onToggleAlertsMute,
   onExit,
 }: RoomHeaderProps) {
   const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
@@ -114,13 +152,18 @@ export function RoomHeader({
   const spicyActive = allowSpicy && Boolean(room.spicyMode);
 
   const totalPlayers = players.list.length;
-  const onlinePlayersCount = players.list.filter((p) =>
-    isPlayerOnline(p, p.id === myKey, nowMs)
+  const activePlayersCount = players.list.filter(
+    (p) => resolvePlayerPresence(p, p.id === myKey, nowMs) !== "left"
+  ).length;
+  const onlinePlayersCount = players.list.filter(
+    (p) => resolvePlayerPresence(p, p.id === myKey, nowMs) === "online"
   ).length;
   const isMultiplayerView = activeSection !== "couples" && totalPlayers > 2;
 
-  const hostOnline = isPlayerOnline(players.p1, myKey === "p1", nowMs);
-  const guestOnline = isPlayerOnline(players.p2, myKey === "p2", nowMs);
+  const hostPresence = resolvePlayerPresence(players.p1, myKey === "p1", nowMs);
+  const guestPresence = resolvePlayerPresence(players.p2, myKey === "p2", nowMs);
+  const hostBadge = getPresenceBadgeStyle(hostPresence);
+  const guestBadge = getPresenceBadgeStyle(guestPresence);
 
   async function copyText(text: string, type: "code" | "link") {
     try {
@@ -194,6 +237,36 @@ export function RoomHeader({
               </>
             )}
           </div>
+
+          {/* Sound Alerts Mute/Unmute Toggle */}
+          {onToggleAlertsMute && (
+            <button
+              type="button"
+              onClick={onToggleAlertsMute}
+              title={
+                alertsMuted
+                  ? "تشغيل صوت تنبيهات الخروج"
+                  : "كتم صوت تنبيهات الخروج"
+              }
+              aria-label={
+                alertsMuted
+                  ? "تشغيل صوت التنبيهات"
+                  : "كتم صوت التنبيهات"
+              }
+              aria-pressed={alertsMuted}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-xl border transition active:scale-90 ${
+                alertsMuted
+                  ? "border-amber-500/50 bg-amber-500/15 text-amber-500"
+                  : "border-[var(--th-border-subtle)] bg-[var(--th-surface-muted)] text-[var(--th-text-secondary)] hover:text-[var(--th-text)]"
+              }`}
+            >
+              {alertsMuted ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
 
           {onExit && (
             <button
@@ -338,7 +411,8 @@ export function RoomHeader({
             <span className="inline-flex items-center gap-1">
               <Users className="h-3 w-3 text-[var(--th-p1)]" />
               <span>
-                اللاعبون المتصلون: {onlinePlayersCount} من {totalPlayers}
+                المتصلون: {onlinePlayersCount} • النشطون: {activePlayersCount} من{" "}
+                {totalPlayers}
               </span>
             </span>
             <span className="inline-flex items-center gap-1 text-[var(--th-accent-text)]">
@@ -350,29 +424,40 @@ export function RoomHeader({
           <div className="flex gap-1.5 overflow-x-auto pb-0.5">
             {players.list.map((player) => {
               const pid = player.id ?? "";
-              const online = isPlayerOnline(player, pid === myKey, nowMs);
+              const status = resolvePlayerPresence(player, pid === myKey, nowMs);
+              const badge = getPresenceBadgeStyle(status);
               const score = getPlayerScore(room.scores, pid);
               const isMe = pid === myKey;
               return (
                 <div
                   key={pid}
                   className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 ${
-                    isMe
+                    status === "left"
+                      ? "border-rose-500/40 bg-rose-500/10 opacity-75"
+                      : status === "away"
+                      ? "border-orange-500/50 bg-orange-500/10"
+                      : isMe
                       ? "border-[var(--th-p1-border)] bg-[var(--th-p1-soft)]"
                       : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)]"
                   }`}
                 >
                   <span
-                    className={`h-2 w-2 rounded-full ${
-                      online ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
-                    }`}
+                    title={badge.label}
+                    className={`h-2 w-2 shrink-0 rounded-full ${badge.dotClass}`}
                   />
                   {player.role === "host" && (
                     <Crown className="h-3 w-3 text-[var(--th-p1)]" />
                   )}
-                  <span className="max-w-[78px] truncate text-[11px] font-black text-[var(--th-text)]">
-                    {player.name}
-                  </span>
+                  <div className="flex flex-col leading-tight">
+                    <span className="max-w-[78px] truncate text-[11px] font-black text-[var(--th-text)]">
+                      {player.name}
+                    </span>
+                    {status !== "online" && (
+                      <span className={`text-[9px] font-extrabold ${badge.textClass}`}>
+                        {badge.label}
+                      </span>
+                    )}
+                  </div>
                   <span className="cyber-num rounded-md bg-[var(--th-surface)] px-1.5 py-0.5 text-[11px] font-black text-[var(--th-p1)]">
                     {score}
                   </span>
@@ -410,19 +495,9 @@ export function RoomHeader({
             </span>
             <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] font-extrabold">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  hostOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
-                }`}
+                className={`h-1.5 w-1.5 rounded-full ${hostBadge.dotClass}`}
               />
-              <span
-                className={
-                  hostOnline
-                    ? "text-emerald-500"
-                    : "text-[var(--th-text-muted)]"
-                }
-              >
-                {hostOnline ? "متصل" : "غير متصل"}
-              </span>
+              <span className={hostBadge.textClass}>{hostBadge.label}</span>
             </span>
           </div>
 
@@ -466,18 +541,10 @@ export function RoomHeader({
             </span>
             <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] font-extrabold">
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  guestOnline ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
-                }`}
+                className={`h-1.5 w-1.5 rounded-full ${guestBadge.dotClass}`}
               />
-              <span
-                className={
-                  guestOnline
-                    ? "text-emerald-500"
-                    : "text-[var(--th-text-muted)]"
-                }
-              >
-                {guestOnline ? "متصل" : "غير متصل"}
+              <span className={guestBadge.textClass}>
+                {players.p2 ? guestBadge.label : "غير متصل"}
               </span>
             </span>
           </div>

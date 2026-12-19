@@ -6,15 +6,21 @@ import {
   AlertTriangle,
   ArrowRight,
   Award,
+  BellRing,
   Crown,
   LayoutGrid,
   Loader2,
+  LogOut,
   RotateCcw,
   SkipForward,
   Sparkles,
+  UserCheck,
   UserPlus,
   Users,
   UserX,
+  Volume2,
+  VolumeX,
+  X,
 } from "lucide-react";
 import { CyberLogo } from "@/components/CyberLogo";
 import { RoomHeader } from "@/components/RoomHeader";
@@ -38,27 +44,46 @@ import {
   clearRoomSession,
   joinRoom,
   kickPlayerFromRoom,
+  leaveRoomGracefully,
   loadRoomSession,
+  reconcileActiveGameOnPlayerLeave,
   resetCurrentRound,
   resyncRoomSnapshot,
   returnToMenu,
   selectGameMode,
   sendPlayerHeartbeat,
+  sendPresenceKeepaliveBeacon,
   setRoomSummaryOpen,
   skipCurrentQuestionAsHost,
   subscribeToPlayers,
   subscribeToRoom,
   toggleRoomSpicyMode,
+  updatePlayerPresence,
   updateRoomSection,
 } from "@/lib/gameService";
+import {
+  loadAlertsMuted,
+  playPresenceAlertTone,
+  saveAlertsMuted,
+} from "@/lib/soundAlerts";
 import { resolveRoomSection, type SectionId } from "@/lib/sections";
 import type {
   GameMode,
+  PlayerDoc,
   PlayerKey,
+  PlayerPresenceState,
   RoomDoc,
   RoomPlayersState,
   RoomSession,
 } from "@/lib/types";
+
+interface PresenceToastItem {
+  id: string;
+  kind: "away" | "left" | "returned";
+  message: string;
+}
+
+const PRESENCE_GRACE_MS = 2_100;
 
 const SKIPPABLE_MODES: GameMode[] = [
   "who_is_more",
@@ -94,8 +119,46 @@ export default function RoomPage() {
     name: string;
   } | null>(null);
   const [kickBusy, setKickBusy] = useState(false);
+  const [alertsMuted, setAlertsMuted] = useState(false);
+  const [presenceToasts, setPresenceToasts] = useState<PresenceToastItem[]>([]);
   const kickedHandledRef = React.useRef(false);
   const seenSelfInPlayersRef = React.useRef(false);
+  const alertsMutedRef = React.useRef(false);
+  const presenceInitializedRef = React.useRef(false);
+  const prevPresenceMapRef = React.useRef<Record<string, PlayerPresenceState>>(
+    {}
+  );
+  const latestPlayersByIdRef = React.useRef<Record<string, PlayerDoc>>({});
+  const pendingGraceTimersRef = React.useRef<Record<string, number>>({});
+  const alertedDepartedRef = React.useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const savedMuted = loadAlertsMuted();
+    setAlertsMuted(savedMuted);
+    alertsMutedRef.current = savedMuted;
+  }, []);
+
+  function handleToggleAlertsMute() {
+    setAlertsMuted((prev) => {
+      const next = !prev;
+      alertsMutedRef.current = next;
+      saveAlertsMuted(next);
+      return next;
+    });
+  }
+
+  const pushPresenceToast = React.useCallback(
+    (kind: PresenceToastItem["kind"], message: string) => {
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      setPresenceToasts((prev) => [...prev.slice(-2), { id, kind, message }]);
+      playPresenceAlertTone(kind, alertsMutedRef.current);
+
+      window.setTimeout(() => {
+        setPresenceToasts((prev) => prev.filter((item) => item.id !== id));
+      }, 5500);
+    },
+    []
+  );
   const [guestJoinName, setGuestJoinName] = useState("");
   const [joining, setJoining] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -167,11 +230,12 @@ export default function RoomPage() {
     };
   }, [roomCode, listenerVersion]);
 
-  // Periodic Presence Heartbeat (lastSeen)
+  // Periodic Presence Heartbeat + Immediate visibilitychange / pagehide / beforeunload Tracking
   useEffect(() => {
     if (!roomCode || !session || !isFirebaseConfigured) return;
 
-    const pulse = () => {
+    const pulseOnline = () => {
+      if (kickedHandledRef.current) return;
       if (
         typeof document !== "undefined" &&
         document.visibilityState === "hidden"
@@ -183,17 +247,129 @@ export default function RoomPage() {
       });
     };
 
-    pulse();
-    const interval = window.setInterval(pulse, 12_000);
-    window.addEventListener("online", pulse);
-    document.addEventListener("visibilitychange", pulse);
+    const handleVisibilityChange = () => {
+      if (kickedHandledRef.current) return;
+      if (document.visibilityState === "hidden") {
+        sendPresenceKeepaliveBeacon(roomCode, session.playerKey, "away");
+        void updatePlayerPresence(roomCode, session.playerKey, "away").catch(
+          () => {}
+        );
+      } else if (document.visibilityState === "visible") {
+        void updatePlayerPresence(roomCode, session.playerKey, "online").catch(
+          () => {}
+        );
+      }
+    };
+
+    const handlePageLeave = () => {
+      if (kickedHandledRef.current) return;
+      sendPresenceKeepaliveBeacon(roomCode, session.playerKey, "left");
+      void updatePlayerPresence(roomCode, session.playerKey, "left").catch(
+        () => {}
+      );
+    };
+
+    pulseOnline();
+    const interval = window.setInterval(pulseOnline, 12_000);
+    window.addEventListener("online", pulseOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageLeave);
+    window.addEventListener("beforeunload", handlePageLeave);
 
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener("online", pulse);
-      document.removeEventListener("visibilitychange", pulse);
+      window.removeEventListener("online", pulseOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageLeave);
+      window.removeEventListener("beforeunload", handlePageLeave);
     };
   }, [roomCode, session]);
+
+  // Real-time Watcher for Other Players Going Away / Leaving / Returning (>2s Grace Period)
+  useEffect(() => {
+    latestPlayersByIdRef.current = players.byId;
+    if (!session || !room) return;
+
+    const selfKey = session.playerKey;
+    const isHostUser = selfKey === "p1";
+
+    // Seed initial presence states on first snapshot without firing false alerts
+    if (!presenceInitializedRef.current) {
+      if (players.list.length === 0) return;
+      const seed: Record<string, PlayerPresenceState> = {};
+      players.list.forEach((p) => {
+        const pid = p.id ?? "";
+        if (!pid) return;
+        seed[pid] = p.presence ?? "online";
+      });
+      prevPresenceMapRef.current = seed;
+      presenceInitializedRef.current = true;
+      return;
+    }
+
+    const nextMap: Record<string, PlayerPresenceState> = {};
+
+    players.list.forEach((player) => {
+      const pid = player.id ?? "";
+      if (!pid || pid === selfKey) return;
+
+      const cur: PlayerPresenceState = player.presence ?? "online";
+      const prev = prevPresenceMapRef.current[pid];
+      nextMap[pid] = cur;
+
+      if (cur === "away" && prev !== "away") {
+        // Start >2s grace timer before alerting (avoids false alerts from brief switches)
+        if (pendingGraceTimersRef.current[pid]) {
+          window.clearTimeout(pendingGraceTimersRef.current[pid]);
+        }
+        pendingGraceTimersRef.current[pid] = window.setTimeout(() => {
+          delete pendingGraceTimersRef.current[pid];
+          const latest = latestPlayersByIdRef.current[pid];
+          if (latest && latest.presence === "away") {
+            alertedDepartedRef.current.add(pid);
+            pushPresenceToast("away", `خرج ${latest.name} من التطبيق`);
+          }
+        }, PRESENCE_GRACE_MS);
+      } else if (cur === "left" && prev !== "left") {
+        if (pendingGraceTimersRef.current[pid]) {
+          window.clearTimeout(pendingGraceTimersRef.current[pid]);
+        }
+        pendingGraceTimersRef.current[pid] = window.setTimeout(() => {
+          delete pendingGraceTimersRef.current[pid];
+          const latest = latestPlayersByIdRef.current[pid];
+          if (latest && latest.presence === "left") {
+            alertedDepartedRef.current.add(pid);
+            pushPresenceToast("left", `غادر ${latest.name} الغرفة`);
+            if (isHostUser) {
+              void reconcileActiveGameOnPlayerLeave(roomCode, pid).catch(
+                () => {}
+              );
+            }
+          }
+        }, PRESENCE_GRACE_MS);
+      } else if (cur === "online" && (prev === "away" || prev === "left")) {
+        if (pendingGraceTimersRef.current[pid]) {
+          window.clearTimeout(pendingGraceTimersRef.current[pid]);
+          delete pendingGraceTimersRef.current[pid];
+        }
+        if (alertedDepartedRef.current.has(pid)) {
+          alertedDepartedRef.current.delete(pid);
+          pushPresenceToast("returned", `عاد ${player.name} إلى اللعبة`);
+        }
+      }
+    });
+
+    prevPresenceMapRef.current = nextMap;
+  }, [players, session, room, roomCode, pushPresenceToast]);
+
+  // Clear pending presence grace timers on unmount
+  useEffect(() => {
+    const timersRef = pendingGraceTimersRef;
+    return () => {
+      Object.values(timersRef.current).forEach((t) => window.clearTimeout(t));
+      timersRef.current = {};
+    };
+  }, []);
 
   // Open Summary Modal automatically when Host broadcasts it
   useEffect(() => {
@@ -541,6 +717,9 @@ export default function RoomPage() {
     players.byId[session.playerKey]?.name ||
     (isHost ? hostName : session.name || guestName);
   const totalPlayers = players.list.length;
+  const activePlayersList = players.list.filter((p) => p.presence !== "left");
+  const effectiveGamePlayers =
+    activePlayersList.length >= 2 ? activePlayersList : players.list;
   const isGroupOnly = activeSection !== "couples" && totalPlayers > 2;
   const isTwoPlayerGameHidden =
     isGroupOnly && (room.mode === "xo" || room.mode === "memory");
@@ -576,13 +755,106 @@ export default function RoomPage() {
                 setKickTarget({ id: playerId, name: playerName })
             : undefined
         }
+        alertsMuted={alertsMuted}
+        onToggleAlertsMute={handleToggleAlertsMute}
         onExit={() => {
           if (mediaCall.callState !== "idle") {
             void mediaCall.hangUp();
           }
-          router.push("/");
+          void leaveRoomGracefully(roomCode, session.playerKey).finally(() => {
+            router.push("/");
+          });
         }}
       />
+
+      {/* Real-time Presence Alert Toasts (App Switch / Left Room / Returned) */}
+      {presenceToasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed top-3 inset-x-3 z-50 mx-auto flex max-w-md flex-col gap-2 pointer-events-none"
+        >
+          {presenceToasts.map((toast) => {
+            const isAway = toast.kind === "away";
+            const isLeft = toast.kind === "left";
+            return (
+              <div
+                key={toast.id}
+                role="status"
+                className={`pointer-events-auto cyber-card animate-fade-in-up flex items-center justify-between gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 shadow-2xl ${
+                  isLeft
+                    ? "border-rose-500 bg-[var(--th-surface)]"
+                    : isAway
+                    ? "border-orange-500 bg-[var(--th-surface)]"
+                    : "border-emerald-500 bg-[var(--th-surface)]"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                      isLeft
+                        ? "bg-rose-500/20 text-rose-500"
+                        : isAway
+                        ? "bg-orange-500/20 text-orange-500"
+                        : "bg-emerald-500/20 text-emerald-500"
+                    }`}
+                  >
+                    {isLeft ? (
+                      <LogOut className="h-4 w-4" />
+                    ) : isAway ? (
+                      <BellRing className="h-4 w-4 animate-pulse" />
+                    ) : (
+                      <UserCheck className="h-4 w-4" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    {isHost && (isAway || isLeft) && (
+                      <span
+                        className={`inline-block rounded-full px-1.5 py-0.5 text-[9px] font-black ${
+                          isLeft
+                            ? "bg-rose-500 text-white"
+                            : "bg-orange-500 text-white"
+                        }`}
+                      >
+                        تنبيه للمضيف
+                      </span>
+                    )}
+                    <p className="truncate text-xs font-black text-[var(--th-text)]">
+                      {toast.message}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleToggleAlertsMute}
+                    title={alertsMuted ? "تشغيل الصوت" : "كتم الصوت"}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--th-surface-alt)] text-[var(--th-text-muted)] hover:text-[var(--th-text)]"
+                  >
+                    {alertsMuted ? (
+                      <VolumeX className="h-3.5 w-3.5 text-amber-500" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPresenceToasts((prev) =>
+                        prev.filter((item) => item.id !== toast.id)
+                      )
+                    }
+                    aria-label="إغلاق الإشعار"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--th-surface-alt)] text-[var(--th-text-muted)] hover:text-[var(--th-text)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Live Voice & Floating PiP/Grid Video Call Overlay + Incoming Ringing Banner */}
       <VideoCallOverlay
@@ -757,7 +1029,7 @@ export default function RoomPage() {
         <WhoIsMoreGame
           roomCode={roomCode}
           room={room}
-          playersList={players.list}
+          playersList={effectiveGamePlayers}
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
@@ -766,7 +1038,7 @@ export default function RoomPage() {
         <WouldYouRatherGame
           roomCode={roomCode}
           room={room}
-          playersList={players.list}
+          playersList={effectiveGamePlayers}
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
@@ -775,7 +1047,7 @@ export default function RoomPage() {
         <TruthDareGame
           roomCode={roomCode}
           room={room}
-          playersList={players.list}
+          playersList={effectiveGamePlayers}
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
@@ -793,7 +1065,7 @@ export default function RoomPage() {
         <MindMeldGame
           roomCode={roomCode}
           room={room}
-          playersList={players.list}
+          playersList={effectiveGamePlayers}
           myKey={session.playerKey}
           hostName={hostName}
           guestName={guestName}
@@ -802,7 +1074,7 @@ export default function RoomPage() {
         <CategoriesGame
           roomCode={roomCode}
           room={room}
-          playersList={players.list}
+          playersList={effectiveGamePlayers}
           myKey={session.playerKey}
           myName={myPlayerName}
           onOpenSummary={() => void handleOpenSummary(isHost)}
@@ -811,7 +1083,7 @@ export default function RoomPage() {
         <BaraSalfaGame
           roomCode={roomCode}
           room={room}
-          playersList={players.list}
+          playersList={effectiveGamePlayers}
           myKey={session.playerKey}
           onOpenSummary={() => void handleOpenSummary(isHost)}
         />

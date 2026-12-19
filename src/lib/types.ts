@@ -47,6 +47,8 @@ export interface SessionStats {
   highlights: SharedHighlight[];
 }
 
+export type PlayerPresenceState = "online" | "away" | "left";
+
 export interface PlayerDoc {
   id?: string;
   name: string;
@@ -57,6 +59,9 @@ export interface PlayerDoc {
   lastAnswer: string | null;
   joinedAt: Timestamp | null;
   lastSeen?: Timestamp | null;
+  presence?: PlayerPresenceState;
+  leftAt?: Timestamp | null;
+  leftAtMs?: number | null;
 }
 
 export interface RoomPlayersState {

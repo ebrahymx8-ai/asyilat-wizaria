@@ -100,17 +100,39 @@ export function GameMenu({
             {playersList.map((player) => {
               const pid = player.id ?? "";
               const isPlayerHost = pid === "p1" || player.role === "host";
+              const presence = player.presence ?? "online";
+              const dotClass =
+                presence === "away"
+                  ? "bg-orange-500 animate-pulse"
+                  : presence === "left"
+                  ? "bg-rose-500"
+                  : "bg-emerald-500 animate-pulse";
               return (
                 <div
                   key={pid}
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-black ${
-                    isPlayerHost
+                    presence === "left"
+                      ? "border-rose-500/40 bg-rose-500/10 text-[var(--th-text-muted)]"
+                      : presence === "away"
+                      ? "border-orange-500/50 bg-orange-500/10 text-[var(--th-text)]"
+                      : isPlayerHost
                       ? "border-[var(--th-p1-border)] bg-[var(--th-p1-soft)] text-[var(--th-p1-text)]"
                       : "border-[var(--th-border-subtle)] bg-[var(--th-surface-alt)] text-[var(--th-text)]"
                   }`}
                 >
+                  <span className={`h-2 w-2 rounded-full ${dotClass}`} />
                   {isPlayerHost && <Crown className="h-3.5 w-3.5" />}
                   <span>{player.name}</span>
+                  {presence === "away" && (
+                    <span className="text-[10px] font-extrabold text-orange-500">
+                      (خارج التطبيق)
+                    </span>
+                  )}
+                  {presence === "left" && (
+                    <span className="text-[10px] font-extrabold text-rose-500">
+                      (غادر)
+                    </span>
+                  )}
                   {isHost && !isPlayerHost && onRequestKickPlayer && (
                     <button
                       type="button"
